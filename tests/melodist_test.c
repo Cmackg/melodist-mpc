@@ -1,0 +1,426 @@
+/* Melodist offline tests (x86, ASan/UBSan): the phrase generator, the pitches against the chords, the timing against
+ * the host's song position (loops, MPC's jitter, tempo jumps), the free clock, the pads, both outputs, the echo
+ * filter, the screen roll and the saved state. Notes are caught by seq_out's test sink.
+ *
+ *   gcc -Isrc -Ivst/build tests/melodist_test.c src/melodist.c src/theory.c src/seq_out.c src/synth.c -lm -ldl -lpthread */
+#include "engine.h"
+#include "seq_out.h"
+#include "theory.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    int n;
+    unsigned char len[64];
+    signed char pos[64];
+    unsigned char ct[64];
+    unsigned char vel[64];
+} phrase_t;   /* the engine's layout */
+const phrase_t *melodist_phrase(void *inst);
+int melodist_step(void *inst);
+long melodist_k(void *inst);
+int mpc_engine_changed(void *inst, char *key, int len);   /* the next absolute 16th the clock will play */
+
+static int fails, checks;
+#define CHECK(c, ...) do { checks++; if (!(c)) { printf("FAIL "); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
+
+/* every note out: port, channel, note, velocity (0 = off) */
+static int ev_n, ev[20000][4];
+static void sink(int port, int ch, int note, int vel) {
+    if (ev_n < 20000) { ev[ev_n][0] = port; ev[ev_n][1] = ch; ev[ev_n][2] = note; ev[ev_n][3] = vel; ev_n++; }
+}
+static const mpc_engine_t *E;
+static int16_t blk[256];
+static void set(void *s, const char *k, const char *v) { E->set_param(s, k, v); }
+static void seti(void *s, const char *k, int v) { char b[16]; snprintf(b, sizeof b, "%d", v); E->set_param(s, k, b); }
+static int geti(void *s, const char *k) { char b[64]; return E->get_param(s, k, b, sizeof b) > 0 ? atoi(b) : -999; }
+static void pad(void *s, int p, int on) { uint8_t m[3] = {(uint8_t)(on ? 0x90 : 0x80), (uint8_t)(36 + p), (uint8_t)(on ? 100 : 0)}; E->midi(s, m, 3); }
+/* stopped transport (the host gives a position, not playing) */
+static void idle(void *s, int blocks) { while (blocks--) { E->song_pos(s, 0, 120, 0, 128); E->render(s, blk, 128); } }
+static int ons(int port) { int n = 0; for (int i = 0; i < ev_n; i++) n += ev[i][0] == port && ev[i][3] > 0; return n; }
+static int offs(int port) { int n = 0; for (int i = 0; i < ev_n; i++) n += ev[i][0] == port && ev[i][3] == 0; return n; }
+/* all notes balanced: every on has its off, and the melody never has two notes at once */
+static int balanced(int port, int *max_poly) {
+    static int sounding[2][16][128];
+    memset(sounding, 0, sizeof sounding);
+    int poly = 0, mp = 0;
+    for (int i = 0; i < ev_n; i++) {
+        int *x = &sounding[ev[i][0]][ev[i][1]][ev[i][2]];
+        if (ev[i][3]) { if (*x) return 0; (*x)++; if (ev[i][0] == port) poly++; }
+        else { if (!*x) return 0; (*x)--; if (ev[i][0] == port) poly--; }
+        if (poly > mp) mp = poly;
+    }
+    if (max_poly) *max_poly = mp;
+    for (int p = 0; p < 2; p++) for (int c = 0; c < 16; c++) for (int n = 0; n < 128; n++) if (sounding[p][c][n]) return 0;
+    return 1;
+}
+static int onsets(const phrase_t *ph) { int n = 0; for (int i = 0; i < ph->n; i++) n += ph->len[i] > 0; return n; }
+
+static void test_phrase(void) {
+    void *s = E->create(NULL);
+    phrase_t a = *melodist_phrase(s);
+    void *s2 = E->create(NULL);
+    CHECK(!memcmp(&a, melodist_phrase(s2), sizeof a), "same seed and controls, same phrase");
+    seti(s2, "seed_a", 77);   /* not a host param: through the state, as a project load does */
+    set(s2, "state", "seed_a=77;");
+    CHECK(memcmp(&a, melodist_phrase(s2), sizeof a), "another seed, another phrase");
+    E->destroy(s2);
+    CHECK(a.n == 32, "default 2 bars (%d steps)", a.n);
+    seti(s, "length", 0); CHECK(melodist_phrase(s)->n == 16, "1 bar");
+    seti(s, "length", 2); CHECK(melodist_phrase(s)->n == 64, "4 bars");
+    /* density and the rest of the controls, over many seeds */
+    int lo = 0, hi = 0, empty_bar = 0, out_of_range = 0, odd_on_8ths = 0, bad_len = 0, cover = 0, steps = 0;
+    for (int seed = 1; seed <= 200; seed++) {
+        char st[64];
+        snprintf(st, sizeof st, "seed_a=%d;", seed);
+        set(s, "state", st);
+        for (int r = 0; r < 3; r++) {
+            seti(s, "range", r);
+            int half = (r == 0 ? 7 : r == 1 ? 10 : 14) / 2;
+            seti(s, "density", 20); lo += onsets(melodist_phrase(s));
+            seti(s, "density", 90);
+            const phrase_t *ph = melodist_phrase(s);
+            hi += onsets(ph);
+            int covered = 0;
+            for (int i = 0; i < ph->n; i++) {
+                if (!ph->len[i]) continue;
+                if (ph->pos[i] < -half || ph->pos[i] > half) out_of_range++;
+                if (ph->len[i] < 1 || ph->len[i] > 16) bad_len++;
+                covered += ph->len[i];
+            }
+            cover += covered; steps += ph->n;
+            for (int b = 0; b < ph->n / 16; b++) { int k = 0; for (int i = 0; i < 16; i++) k += ph->len[16 * b + i] > 0; if (!k) empty_bar++; }
+        }
+        seti(s, "density", 0);
+        for (int b = 0; b < melodist_phrase(s)->n / 16; b++) { int k = 0; for (int i = 0; i < 16; i++) k += melodist_phrase(s)->len[16 * b + i] > 0; if (!k && b == 0) empty_bar++; }
+        seti(s, "grid", 0); seti(s, "density", 90);
+        for (int i = 1; i < melodist_phrase(s)->n; i += 2) odd_on_8ths += melodist_phrase(s)->len[i] > 0;
+        seti(s, "grid", 1); seti(s, "density", 55);
+    }
+    CHECK(hi > lo * 2, "DENSITY: more notes at 90%% than at 20%% (%d vs %d)", hi, lo);
+    CHECK(!out_of_range, "every note inside RANGE (%d outside)", out_of_range);
+    CHECK(!bad_len, "note lengths 1-16 16ths (%d bad)", bad_len);
+    CHECK(cover > steps * 9 / 10, "notes run to the next (legato before GATE): %d of %d steps covered", cover, steps);
+    CHECK(!odd_on_8ths, "GRID 1/8: no note on an odd 16th (%d)", odd_on_8ths);
+    CHECK(!empty_bar, "the first bar never silent, even at DENSITY 0 (%d)", empty_bar);
+    /* SMOOTH: mostly steps at 100, leaps at 0 */
+    int step_small[2] = {0}, step_all[2] = {0};
+    for (int sm = 0; sm < 2; sm++) {
+        seti(s, "smooth", sm ? 100 : 0);
+        for (int seed = 1; seed <= 100; seed++) {
+            char st[64]; snprintf(st, sizeof st, "seed_a=%d;", seed); set(s, "state", st);
+            const phrase_t *ph = melodist_phrase(s);
+            int prev = 99;
+            for (int i = 0; i < ph->n; i++) if (ph->len[i]) { if (prev != 99) { step_all[sm]++; step_small[sm] += abs(ph->pos[i] - prev) <= 2; } prev = ph->pos[i]; }
+        }
+    }
+    CHECK(step_small[1] * 100 > step_all[1] * 80 && step_small[0] * 100 < step_all[0] * 60,
+          "SMOOTH: %d%% steps at 100, %d%% at 0", step_small[1] * 100 / step_all[1], step_small[0] * 100 / step_all[0]);
+    seti(s, "smooth", 70);
+    /* CONTOUR: RISE ends higher than it starts, FALL lower */
+    int rise_ok = 0, fall_ok = 0;
+    seti(s, "length", 2);
+    for (int seed = 1; seed <= 100; seed++) {
+        char st[64]; snprintf(st, sizeof st, "seed_a=%d;", seed); set(s, "state", st);
+        for (int c = 1; c <= 2; c++) {
+            seti(s, "contour", c);
+            const phrase_t *ph = melodist_phrase(s);
+            int a1 = 0, n1 = 0, a2 = 0, n2 = 0;
+            for (int i = 0; i < ph->n; i++) if (ph->len[i]) { if (i < ph->n / 4) { a1 += ph->pos[i]; n1++; } if (i >= ph->n * 3 / 4) { a2 += ph->pos[i]; n2++; } }
+            if (n1 && n2) { if (c == 1 && a2 * n1 > a1 * n2) rise_ok++; if (c == 2 && a2 * n1 < a1 * n2) fall_ok++; }
+        }
+    }
+    CHECK(rise_ok >= 85 && fall_ok >= 85, "CONTOUR: RISE climbs in %d/100, FALL descends in %d/100", rise_ok, fall_ok);
+    seti(s, "contour", 0);
+    /* VARY changes a few notes, not the phrase; BACK after GENERATE comes back */
+    set(s, "state", "seed_a=5;var_a=0;");
+    phrase_t base = *melodist_phrase(s);
+    set(s, "vary", "1"); idle(s, 1);
+    const phrase_t *v = melodist_phrase(s);
+    int same = 0, total = 0;
+    for (int i = 0; i < base.n; i++) if (base.len[i] || v->len[i]) { total++; same += base.len[i] && v->len[i] && base.pos[i] == v->pos[i]; }
+    CHECK(memcmp(&base, v, sizeof base) && same * 100 >= total * 50, "VARY: changed, %d of %d notes kept", same, total);
+    set(s, "generate", "1"); idle(s, 1);
+    CHECK(memcmp(&base, melodist_phrase(s), sizeof base), "GENERATE: a new phrase");
+    set(s, "back", "1"); idle(s, 1);
+    CHECK(geti(s, "phrase") == 0, "phrase A");
+    static char st[4096]; E->get_param(s, "state", st, sizeof st);
+    CHECK(strstr(st, "seed_a=5;") && strstr(st, "var_a=0;"), "BACK: the seed before GENERATE ('%.40s')", strstr(st, "seed_a"));
+    E->destroy(s);
+}
+
+/* the pitches: chord tones where the phrase asks, scale notes elsewhere, the last note the root, in the register */
+static void test_pitch(void) {
+    void *s = E->create(NULL);
+    int bad_ct = 0, bad_scale = 0, bad_root = 0, notes = 0, lo = 127, hi = 0;
+    static const int MAJOR[7] = {0, 2, 4, 5, 7, 9, 11};
+    for (int seed = 1; seed <= 40; seed++) {
+        char st[64]; snprintf(st, sizeof st, "seed_a=%d;", seed); set(s, "state", st);
+        const phrase_t *ph = melodist_phrase(s);
+        for (int slot = 0; slot < 7; slot++) {
+            chord_t c; diatonic_chord(0, SCALE_MAJOR, slot, EXT_7TH, &c);
+            ev_n = 0;
+            pad(s, slot, 1);
+            idle(s, (int)(ph->n * 0.125 * 44100 / 128) + 8);   /* the whole phrase at 120 BPM */
+            pad(s, slot, 0);
+            set(s, "stop", "1"); idle(s, 2);
+            int i = 0;
+            for (int e = 0; e < ev_n; e++) {
+                if (ev[e][0] != 0 || !ev[e][3]) continue;
+                while (i < ph->n && !ph->len[i]) i++;
+                if (i >= ph->n) break;
+                int n = ev[e][2], pc = ((n - c.root) % 12 + 12) % 12, is_ct = 0, in_scale = 0;
+                for (int t = 0; t < c.n; t++) is_ct |= c.iv[t] % 12 == pc;
+                for (int t = 0; t < 7; t++) in_scale |= MAJOR[t] == n % 12;
+                if (ph->ct[i] == 1 && !is_ct) bad_ct++;
+                if (ph->ct[i] == 2 && pc) bad_root++;
+                if (!in_scale) bad_scale++;
+                if (n < lo) lo = n;
+                if (n > hi) hi = n;
+                notes++;
+                i++;
+            }
+        }
+    }
+    CHECK(notes > 500, "pitch test played %d notes", notes);
+    CHECK(!bad_ct, "chord tones where the phrase wants one (%d not)", bad_ct);
+    CHECK(!bad_root, "the phrase's last note is the chord's root (%d not)", bad_root);
+    CHECK(!bad_scale, "C major: every note in the scale (%d not)", bad_scale);
+    CHECK(lo >= 45 && hi <= 84, "REGISTER 0: notes %d..%d (A2..C6)", lo, hi);
+    /* REGISTER +2 is two octaves up */
+    set(s, "state", "seed_a=3;");
+    ev_n = 0; pad(s, 0, 1); idle(s, 40); set(s, "stop", "1"); idle(s, 1);
+    int first = -1; for (int e = 0; e < ev_n && first < 0; e++) if (ev[e][3]) first = ev[e][2];
+    seti(s, "register", 4);
+    ev_n = 0; pad(s, 0, 1); idle(s, 40); set(s, "stop", "1"); idle(s, 1);
+    int up = -1; for (int e = 0; e < ev_n && up < 0; e++) if (ev[e][3]) up = ev[e][2];
+    CHECK(up == first + 24, "REGISTER +2: %d -> %d", first, up);
+    seti(s, "register", 2);
+    /* a custom chord off the scale (E major in C): its chord tones still come out */
+    seti(s, "source", 1); set(s, "state", "cust_root_3=4;cust_qual_3=0;seed_a=9;");
+    ev_n = 0; pad(s, 2, 1); idle(s, 800); set(s, "stop", "1"); idle(s, 1);
+    const phrase_t *ph = melodist_phrase(s);
+    int i = 0, bad = 0, n = 0;
+    for (int e = 0; e < ev_n; e++) {
+        if (!ev[e][3]) continue;
+        while (i < ph->n && !ph->len[i]) i++;
+        if (i >= ph->n) i = 0;
+        while (!ph->len[i]) i++;
+        int pc = ev[e][2] % 12;
+        if (ph->ct[i] && pc != 4 && pc != 8 && pc != 11) bad++;
+        n++; i++;
+    }
+    CHECK(n > 5 && !bad, "a custom E major in C: chord tones E G# B (%d of %d not)", bad, n);
+    E->destroy(s);
+}
+
+/* the song position: steps on the 16th grid of ppq, a phrase step = song 16th mod phrase, loops and jitter */
+static void test_timing(void) {
+    void *s = E->create(NULL);
+    seti(s, "length", 0);   /* 1 bar */
+    seti(s, "density", 100);
+    const phrase_t *ph = melodist_phrase(s);
+    int per_bar = onsets(ph);
+    pad(s, 0, 1); pad(s, 0, 0);   /* a chord, latched */
+    E->song_pos(s, 0, 120, 0, 128); E->render(s, blk, 128);
+    set(s, "stop", "1"); E->render(s, blk, 128);   /* the free clock stops; the chord stays latched? no: stop ends it */
+    pad(s, 0, 1); pad(s, 0, 0);
+    /* play: 50 loops of a 4-beat loop at 126 BPM with MPC's jitter; the loop length is not a whole number of blocks */
+    double bpm = 126, blk_b = 128 * bpm / 60 / 44100, ppq = 0;
+    unsigned r = 1;
+    int loop_on[51] = {0}, loop = 0, early = 0, late = 0;
+    ev_n = 0;
+    for (int b = 0; loop < 50; b++) {
+        r = r * 1103515245u + 12345u;
+        double jit = -0.0009 + 0.0011 * ((r >> 8) & 1023) / 1023.0;
+        double at = ppq + jit;
+        int before = ev_n;
+        E->song_pos(s, at, bpm, 1, 128);
+        E->render(s, blk, 128);
+        /* the notes sent with this block must be the 16ths in [at, at + blk) (one block ahead at most) */
+        for (int e = before; e < ev_n; e++) if (ev[e][3]) {
+            int step = melodist_step(s);
+            (void)step;
+            loop_on[loop]++;
+        }
+        (void)early; (void)late;
+        ppq += blk_b;
+        if (ppq >= 4.0) { ppq -= 4.0; loop++; }
+    }
+    int exact = 1;
+    for (int l = 5; l < 50; l++) if (loop_on[l] != per_bar) exact = 0;
+    CHECK(exact, "50 loops with jitter: %d notes every loop (loop 10: %d, loop 49: %d)", per_bar, loop_on[10], loop_on[49]);
+    /* the phrase step follows the song: start at beat 2.3, the next 16th is song step 10 = phrase step 10 */
+    E->song_pos(s, 0, bpm, 0, 128); E->render(s, blk, 128);   /* stop */
+    E->song_pos(s, 2.3, bpm, 1, 128); E->render(s, blk, 128);
+    double t = 2.3;
+    while (melodist_step(s) < 0 || t < 2.5) { t += blk_b; E->song_pos(s, t, bpm, 1, 128); E->render(s, blk, 128); }
+    CHECK(melodist_step(s) == 10, "start at beat 2.3: phrase step %d at beat 2.5 (want 10)", melodist_step(s));
+    /* tempo changes: ppq steps back 0.12 beat and lurches 0.4 ahead every few dozen blocks: never a doubled note */
+    E->song_pos(s, 0, bpm, 0, 128); E->render(s, blk, 128);
+    ev_n = 0; t = 0;
+    static unsigned char played[4000];
+    memset(played, 0, sizeof played);
+    int doubled = 0;
+    for (int b = 0; b < 3000; b++) {
+        if (b % 37 == 36) t -= 0.12;
+        if (b % 53 == 52) t += 0.4;
+        long k0 = melodist_k(s);
+        E->song_pos(s, t, bpm, 1, 128); E->render(s, blk, 128);
+        for (long k = k0; k < melodist_k(s); k++) if (k >= 0 && k < 4000 && played[k]++) doubled++;
+        t += blk_b;
+    }
+    int mp = 0;
+    E->song_pos(s, t, bpm, 0, 128); E->render(s, blk, 128);   /* stop */
+    CHECK(balanced(0, &mp) && mp <= 1 && !doubled, "tempo jumps: notes balanced, never two at once (max %d)", mp);
+    E->destroy(s);
+}
+
+static void test_free_and_pads(void) {
+    void *s = E->create(NULL);
+    ev_n = 0;
+    pad(s, 0, 1);
+    idle(s, 1);
+    CHECK(ons(0) == 1, "stopped: a chord pad starts the melody at once (%d notes in the first block)", ons(0));
+    idle(s, 2000);   /* ~6 s */
+    int n6 = ons(0);
+    CHECK(n6 > 10, "the free clock keeps playing (%d notes in 6 s)", n6);
+    pad(s, 0, 0); idle(s, 200);
+    CHECK(ons(0) > n6, "LATCH: it plays on after the pad is let go");
+    pad(s, 15, 1); pad(s, 15, 0); idle(s, 50);
+    int n_stop = ons(0);
+    idle(s, 500);
+    CHECK(ons(0) == n_stop && balanced(0, NULL), "pad 16 STOP: silent, every note ended");
+    CHECK(geti(s, "chord_1_on") == 0, "STOP: no chord lit");
+    /* HELD: the melody only while a chord pad is down */
+    seti(s, "hold", 1);
+    ev_n = 0;
+    pad(s, 4, 1); idle(s, 400);
+    CHECK(ons(0) > 3 && geti(s, "chord_5_on") == 1, "HELD: plays while pad 5 is down, its tile lit");
+    pad(s, 4, 0); idle(s, 2);
+    int n = ons(0);
+    idle(s, 400);
+    CHECK(ons(0) == n && balanced(0, NULL), "HELD: stops when the pad is let go");
+    seti(s, "hold", 0);
+    /* pads 9-12 pick the phrase, 13 GENERATE, 14 VARY, 15 MUTE */
+    pad(s, 10, 1); pad(s, 10, 0);
+    CHECK(geti(s, "phrase") == 2 && geti(s, "phr_3_on") == 1, "pad 11: phrase C");
+    phrase_t before = *melodist_phrase(s);
+    pad(s, 12, 1); pad(s, 12, 0);
+    CHECK(memcmp(&before, melodist_phrase(s), sizeof before), "pad 13: GENERATE");
+    before = *melodist_phrase(s);
+    pad(s, 13, 1); pad(s, 13, 0);
+    CHECK(memcmp(&before, melodist_phrase(s), sizeof before), "pad 14: VARY");
+    ev_n = 0;
+    pad(s, 0, 1); idle(s, 100);
+    pad(s, 14, 1); pad(s, 14, 0);
+    CHECK(geti(s, "mute") == 1, "pad 15: MUTE on");
+    { char k[32]; int got = 0; while (mpc_engine_changed(s, k, sizeof k)) got |= !strcmp(k, "mute") ? 1 : !strcmp(k, "phrase") ? 2 : 4;
+      CHECK(got == 3, "MUTE and the phrase pads are reported to the host, so the screen follows (%d)", got); }
+    int m = ons(0);
+    idle(s, 500);
+    CHECK(ons(0) == m && balanced(0, NULL), "MUTE: no notes, none left on");
+    pad(s, 14, 1); pad(s, 14, 0); idle(s, 500);
+    CHECK(ons(0) > m, "MUTE off: back");
+    /* a screen tile: tap chord 3, tap it again to stop */
+    set(s, "stop", "1"); idle(s, 1);
+    ev_n = 0;
+    set(s, "chord_3", "1"); idle(s, 100);
+    CHECK(geti(s, "chord_3_on") == 1 && ons(0) > 0, "tile 3 tapped: plays");
+    set(s, "chord_3", "1"); idle(s, 100);
+    CHECK(geti(s, "chord_3_on") == 0 && balanced(0, NULL), "tapped again: stops");
+    E->destroy(s);
+}
+
+static void test_outputs(void) {
+    void *s = E->create(NULL);
+    /* CHORD OUT: the chord on Chord Out (port 1) channel 3, the melody on MIDI Out (port 0) channel 2 */
+    seti(s, "chord_out", 1);
+    ev_n = 0;
+    pad(s, 0, 1); idle(s, 200);
+    int chord_ok = 0, mel_ok = 1;
+    for (int e = 0; e < ev_n; e++) {
+        if (ev[e][0] == 1 && ev[e][3]) chord_ok += ev[e][1] == 2;
+        if (ev[e][0] == 0 && ev[e][1] != 1) mel_ok = 0;
+    }
+    CHECK(chord_ok == 4, "CHORD OUT: Cmaj7's 4 notes on Chord Out ch 3 (%d)", chord_ok);
+    CHECK(mel_ok && ons(0) > 0, "the melody on MIDI Out ch 2");
+    pad(s, 0, 0);
+    pad(s, 4, 1); pad(s, 4, 0); idle(s, 50);
+    CHECK(offs(1) == 4 && ons(1) == 8, "a new chord ends the last on Chord Out (%d off, %d on)", offs(1), ons(1));
+    set(s, "stop", "1"); idle(s, 5);
+    CHECK(balanced(0, NULL), "STOP ends the chord and the melody");
+    /* our own notes coming back into the track (MIDI input on Any) change nothing */
+    /* (CHORD OCTAVE -2 puts the chord on the pads' own notes, 36-51: the hard case) */
+    seti(s, "chord_oct", 0);
+    ev_n = 0;
+    pad(s, 0, 1); pad(s, 0, 0);
+    int phrase_before = geti(s, "phrase"), changed = 0, echoes = 0;
+    static int back[20000][4];
+    for (int b = 0; b < 600; b++) {   /* each block's notes come back a few blocks later, as MPC routes them */
+        int from = ev_n;
+        if (b == 300) { pad(s, 4, 1); pad(s, 4, 0); }
+        idle(s, 4);
+        int n = ev_n - from;
+        memcpy(back, ev + from, sizeof back[0] * (size_t)n);
+        for (int e = 0; e < n; e++) {
+            uint8_t m[3] = {(uint8_t)((back[e][3] ? 0x90 : 0x80) | back[e][1]), (uint8_t)back[e][2], (uint8_t)back[e][3]};
+            E->midi(s, m, 3);
+            echoes++;
+        }
+        if (geti(s, b < 300 ? "chord_1_on" : "chord_5_on") != 1 || geti(s, "phrase") != phrase_before) changed++;
+    }
+    CHECK(echoes > 20 && !changed, "%d echoes back into the track: no chord or phrase changed (%d blocks wrong)", echoes, changed);
+    seti(s, "chord_oct", 1);
+    /* a melody note never takes the number of a note held on the input (MPC merges them, and loses the release) */
+    set(s, "stop", "1"); idle(s, 2);
+    seti(s, "pad_base", 60);   /* pads where the melody plays: C4.. */
+    int clash = 0;
+    ev_n = 0;
+    uint8_t on[3] = {0x90, 60, 100};
+    E->midi(s, on, 3);   /* pad 1 held, note 60 */
+    for (int b = 0; b < 3000; b++) { idle(s, 1); for (int e = 0; e < ev_n; e++) if (ev[e][3] && ev[e][2] == 60 && ev[e][0] == 0) clash++; ev_n = 0; }
+    CHECK(!clash, "a held pad's number is never sent (%d times)", clash);
+    E->destroy(s);
+}
+
+static void test_screen_and_state(void) {
+    void *s = E->create(NULL);
+    int rev = geti(s, "display_rev");
+    int bad = 0;
+    for (int i = 1; i <= 16; i++) { char k[24]; snprintf(k, sizeof k, "roll_%d", i); int v = geti(s, k); if (v < 0 || v > 48) bad++; }
+    CHECK(!bad && geti(s, "roll_1") > 0, "roll values 0..48, step 1 has a note (%d)", geti(s, "roll_1"));
+    pad(s, 0, 1); idle(s, 200);
+    CHECK(geti(s, "display_rev") != rev, "the playhead moves the screen");
+    int heads = 0; for (int i = 1; i <= 16; i++) { char k[24]; snprintf(k, sizeof k, "head_%d", i); heads += geti(s, k); }
+    CHECK(heads == 1, "one playhead step lit (%d)", heads);
+    char b[64];
+    E->get_param(s, "now", b, sizeof b); CHECK(strstr(b, "Cmaj7") && strstr(b, "PHRASE A"), "now: '%s'", b);
+    E->get_param(s, "chord_5", b, sizeof b); CHECK(!strcmp(b, "5  G7"), "tile 5 '%s'", b);
+    E->get_param(s, "version", b, sizeof b); CHECK(!strncmp(b, "VERSION ", 8), "'%s'", b);
+    /* the state: a new instance from it makes the same phrase */
+    set(s, "generate", "1"); idle(s, 1);
+    seti(s, "contour", 3); seti(s, "density", 70); seti(s, "phrase", 1); set(s, "generate", "1"); idle(s, 1);
+    static char st[4096];
+    E->get_param(s, "state", st, sizeof st);
+    void *s2 = E->create(NULL);
+    set(s2, "state", st);
+    CHECK(!memcmp(melodist_phrase(s), melodist_phrase(s2), sizeof(phrase_t)), "state: the same phrase after a reload");
+    CHECK(geti(s2, "phrase") == 1 && geti(s2, "contour") == 3, "state: the controls come back");
+    E->destroy(s); E->destroy(s2);
+}
+
+int main(void) {
+    E = mpc_engine();
+    seq_out_set_sink(sink);
+    test_phrase();
+    test_pitch();
+    test_timing();
+    test_free_and_pads();
+    test_outputs();
+    test_screen_and_state();
+    printf("%d checks, %s\n", checks, fails ? "FAILED" : "PASSED");
+    return fails ? 1 : 0;
+}

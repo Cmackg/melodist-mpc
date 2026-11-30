@@ -1,0 +1,66 @@
+# Melodist
+
+Melodies from chords, for Akai MPC standalone hardware (MPC OS 3.10.1 or later; 64-bit and 32-bit MPCs in one
+folder). Pick a chord on the pads and Melodist plays a melody over it, in time with the sequencer; pick another and
+the same melody follows the new chord. Generate new phrases, vary them, and switch between four of them live.
+
+![Melodist](docs/melodist.png)
+
+## Playing it
+- **Pads 1-8: chords.** The key's chords I-vii (and I again on pad 8), as triads, 7ths, 9ths or sus chords, or eight
+  chords of your own (CHORDS → CUSTOM). The lit tile is the chord the melody follows.
+- **Pads 9-12: phrases A-D.** Four melodies to switch between. **13: GENERATE** a new one in the current slot,
+  **14: VARY** it (a few notes change), **15: MUTE**, **16: STOP**. On screen: the same, plus **BACK**, which brings
+  back the phrase before the last GENERATE.
+- **The roll** shows the bar playing: a column a 16th, a note's height its place in the range, held notes dimmed,
+  the playhead under it.
+- **CHORD HOLD:** LATCH (the melody plays on after the pad is let go; STOP or the lit tile ends it) or HELD (only
+  while a chord pad is down).
+- **Timing:** with the sequencer playing, the phrase sits on the bars (its step = the song's 16th, so a loop or a
+  jump never shifts it) and chord pads recorded into the sequence change the chord on cue. Stopped, a chord pad starts
+  it at once at the project tempo.
+
+## Shaping the melody (MELODY)
+Every control reshapes the phrase on show (the same seed), so turn them while it plays:
+- **LENGTH** 1, 2 or 4 bars, **GRID** 1/8 or 1/16, **DENSITY** how many steps get a note, **SYNCOPATION** pushes
+  them off the beat, **SWING**, **GATE** how long each note holds.
+- **CONTOUR** FREE, RISE, FALL, ARCH, DIP or WAVE; **RANGE** 1, 1.5 or 2 octaves; **SMOOTH** steps (high) or leaps
+  (low); **CHORD TONES** how many notes off the beat are chord tones (on the beat they always are, and the phrase
+  ends on the root); **REPEAT** how often a bar answers the first one (A A', A A' A B); **REGISTER**, **VELOCITY**,
+  **ACCENT** (louder on the beat).
+
+## Where the notes go
+The melody leaves on its own MIDI port, **Melodist MIDI Out**; with **CHORD OUT** on, the chord itself on **Melodist
+Chord Out** (CHORD CH, CHORD OCTAVE). MPC OS 3.10.1 ignores a track's MIDI input channel for a plugin port's notes,
+so route by port: one instrument track on MIDI Out, another on Chord Out, both on channel Any (see
+[INSTALL.md](INSTALL.md)). A **preview synth** plays both on Melodist's own track.
+
+Two things learned with Chordsmith on a Live III are built in: a note Melodist sends never has the number of a pad
+you're holding (MPC merges them and loses the pad's release), and its own notes coming back into its track (track
+input on Any) are recognised and ignored.
+
+## How it works
+A phrase is a seed plus the controls: generated as steps on a 16th grid (rhythm from DENSITY and how strong each
+16th is, bars repeated and answered by REPEAT, a walk along the scale shaped by CONTOUR and SMOOTH), stored as
+positions on the scale ladder from the chord's root plus which notes must be chord tones. It becomes notes as it
+plays, against the chord picked at that moment. The seeds are saved with the project, so it reopens with the same
+melodies. Timing follows the host's song position block by block (mpc-vst-plugins docs/MIDI_TIMING.md).
+
+## Build and test
+Needs [mpc-vst-plugins](https://github.com/3dthc/mpc-vst-plugins) next to this repo at commit
+`860807012d78a1b997863fae618f72d0da5945d1`, Python 3 with Pillow and Playwright (Chromium), and Zig (`pip install
+ziglang`). No Docker.
+```bash
+./test.sh                  # engine tests + the toolchain's host test (ASan/UBSan)
+./build.sh                 # -> dist/Melodist-<version>-mpc.zip
+```
+`SDK=<Akai mpc-plugin-builder-sdk checkout> ./build.sh` also runs Akai's validator. `tools/make_params.py` writes the
+parameter list, `tools/make_art.py` the roll images and the browser tile.
+
+## Status
+Offline: every test passes. Not yet run on a device.
+
+## Licence and credits
+MIT, see [LICENSE](LICENSE). Chord theory, the MIDI-out port and the preview synth come from **Chordsmith** (MIT,
+Copyright (c) 2026 Jacob Sabella). Built with **mpc-vst-plugins** (MIT): the VST2 wrapper, skin builder and
+packaging; its Titillium Web fonts (SIL OFL) draw the tile.

@@ -1,0 +1,801 @@
+{
+  "name": "Melodist",
+  "params": [
+    {
+      "key": "density",
+      "name": "Density",
+      "min": 0,
+      "max": 100,
+      "default": 55,
+      "display": "int",
+      "unit": "%"
+    },
+    {
+      "key": "contour",
+      "name": "Contour",
+      "options": [
+        "Free",
+        "Rise",
+        "Fall",
+        "Arch",
+        "Dip",
+        "Wave"
+      ],
+      "default": 0,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "range",
+      "name": "Range",
+      "options": [
+        "1 Oct",
+        "1.5 Oct",
+        "2 Oct"
+      ],
+      "default": 1,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "register",
+      "name": "Register",
+      "options": [
+        "-2",
+        "-1",
+        "0",
+        "+1",
+        "+2"
+      ],
+      "default": 2,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "length",
+      "name": "Length",
+      "options": [
+        "1 Bar",
+        "2 Bars",
+        "4 Bars"
+      ],
+      "default": 1,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "grid",
+      "name": "Grid",
+      "options": [
+        "1/8",
+        "1/16"
+      ],
+      "default": 1,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "sync",
+      "name": "Syncopation",
+      "min": 0,
+      "max": 100,
+      "default": 25,
+      "display": "int",
+      "unit": "%"
+    },
+    {
+      "key": "swing",
+      "name": "Swing",
+      "min": 50,
+      "max": 75,
+      "default": 50,
+      "display": "int",
+      "unit": "%"
+    },
+    {
+      "key": "gate",
+      "name": "Gate",
+      "min": 10,
+      "max": 100,
+      "default": 85,
+      "display": "int",
+      "unit": "%"
+    },
+    {
+      "key": "smooth",
+      "name": "Smooth",
+      "min": 0,
+      "max": 100,
+      "default": 70,
+      "display": "int",
+      "unit": "%"
+    },
+    {
+      "key": "chord_tones",
+      "name": "Chord Tones",
+      "min": 0,
+      "max": 100,
+      "default": 55,
+      "display": "int",
+      "unit": "%"
+    },
+    {
+      "key": "repeat",
+      "name": "Repeat",
+      "min": 0,
+      "max": 100,
+      "default": 50,
+      "display": "int",
+      "unit": "%"
+    },
+    {
+      "key": "velocity",
+      "name": "Velocity",
+      "min": 1,
+      "max": 127,
+      "default": 100,
+      "display": "int"
+    },
+    {
+      "key": "accent",
+      "name": "Accent",
+      "min": 0,
+      "max": 100,
+      "default": 40,
+      "display": "int",
+      "unit": "%"
+    },
+    {
+      "key": "phrase",
+      "name": "Phrase",
+      "options": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "default": 0,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "mute",
+      "name": "Mute",
+      "options": [
+        "Off",
+        "On"
+      ],
+      "default": 0,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "key",
+      "name": "Key",
+      "options": [
+        "C",
+        "Db",
+        "D",
+        "Eb",
+        "E",
+        "F",
+        "F#",
+        "G",
+        "Ab",
+        "A",
+        "Bb",
+        "B"
+      ],
+      "default": 0,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "scale",
+      "name": "Scale",
+      "options": [
+        "Major",
+        "Minor",
+        "Harm Minor",
+        "Mel Minor",
+        "Dorian",
+        "Phrygian",
+        "Lydian",
+        "Mixolydian",
+        "Locrian"
+      ],
+      "default": 0,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "source",
+      "name": "Chords From",
+      "options": [
+        "Scale",
+        "Custom"
+      ],
+      "default": 0,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "extension",
+      "name": "Chord Type",
+      "options": [
+        "Triad",
+        "7th",
+        "9th",
+        "Sus2",
+        "Sus4"
+      ],
+      "default": 1,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "edit",
+      "name": "Edit Pad",
+      "min": 0,
+      "max": 7,
+      "default": 0,
+      "display": "int"
+    },
+    {
+      "key": "edit_prev",
+      "name": "Edit Pad -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "edit",
+      "step_delta": -1
+    },
+    {
+      "key": "edit_next",
+      "name": "Edit Pad +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "edit",
+      "step_delta": 1
+    },
+    {
+      "key": "edit_name",
+      "name": "Edit Pad Name",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "edit_root",
+      "name": "Root",
+      "min": 0,
+      "max": 11,
+      "default": 0,
+      "display": "int"
+    },
+    {
+      "key": "edit_root_prev",
+      "name": "Root -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "edit_root",
+      "step_delta": -1
+    },
+    {
+      "key": "edit_root_next",
+      "name": "Root +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "edit_root",
+      "step_delta": 1
+    },
+    {
+      "key": "edit_root_name",
+      "name": "Root Name",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "edit_qual",
+      "name": "Chord",
+      "min": 0,
+      "max": 42,
+      "default": 0,
+      "display": "int"
+    },
+    {
+      "key": "edit_qual_prev",
+      "name": "Chord -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "edit_qual",
+      "step_delta": -1
+    },
+    {
+      "key": "edit_qual_next",
+      "name": "Chord +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "edit_qual",
+      "step_delta": 1
+    },
+    {
+      "key": "edit_qual_name",
+      "name": "Chord Name",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "chord_out",
+      "name": "Chord Out",
+      "options": [
+        "Off",
+        "On"
+      ],
+      "default": 0,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "chord_ch",
+      "name": "Chord Ch",
+      "min": 1,
+      "max": 16,
+      "default": 3,
+      "display": "int"
+    },
+    {
+      "key": "chord_ch_prev",
+      "name": "Chord Ch -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "chord_ch",
+      "step_delta": -1
+    },
+    {
+      "key": "chord_ch_next",
+      "name": "Chord Ch +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "chord_ch",
+      "step_delta": 1
+    },
+    {
+      "key": "chord_oct",
+      "name": "Chord Octave",
+      "options": [
+        "-2",
+        "-1",
+        "0",
+        "+1",
+        "+2"
+      ],
+      "default": 1,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "hold",
+      "name": "Chord Hold",
+      "options": [
+        "Latch",
+        "Held"
+      ],
+      "default": 0,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "pad_base",
+      "name": "Pad 1 Note",
+      "min": 0,
+      "max": 112,
+      "default": 36,
+      "display": "int"
+    },
+    {
+      "key": "pad_base_prev",
+      "name": "Pad 1 Note -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "pad_base",
+      "step_delta": -1
+    },
+    {
+      "key": "pad_base_next",
+      "name": "Pad 1 Note +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "pad_base",
+      "step_delta": 1
+    },
+    {
+      "key": "pad_base_name",
+      "name": "Pad 1 Name",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "channel",
+      "name": "MIDI Ch",
+      "min": 1,
+      "max": 16,
+      "default": 2,
+      "display": "int"
+    },
+    {
+      "key": "channel_prev",
+      "name": "MIDI Ch -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "channel",
+      "step_delta": -1
+    },
+    {
+      "key": "channel_next",
+      "name": "MIDI Ch +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "channel",
+      "step_delta": 1
+    },
+    {
+      "key": "sound",
+      "name": "Preview Synth",
+      "options": [
+        "Off",
+        "On"
+      ],
+      "default": 1,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "synth_level",
+      "name": "Preview Level",
+      "min": 0,
+      "max": 100,
+      "default": 70,
+      "display": "int",
+      "unit": "%"
+    },
+    {
+      "key": "generate",
+      "name": "Generate",
+      "min": 0,
+      "max": 1,
+      "momentary": true
+    },
+    {
+      "key": "vary",
+      "name": "Vary",
+      "min": 0,
+      "max": 1,
+      "momentary": true
+    },
+    {
+      "key": "back",
+      "name": "Back",
+      "min": 0,
+      "max": 1,
+      "momentary": true
+    },
+    {
+      "key": "stop",
+      "name": "Stop",
+      "min": 0,
+      "max": 1,
+      "momentary": true
+    },
+    {
+      "key": "panic",
+      "name": "All Notes Off",
+      "min": 0,
+      "max": 1,
+      "momentary": true
+    },
+    {
+      "key": "chord_1",
+      "name": "Chord 1",
+      "display": "string"
+    },
+    {
+      "key": "chord_2",
+      "name": "Chord 2",
+      "display": "string"
+    },
+    {
+      "key": "chord_3",
+      "name": "Chord 3",
+      "display": "string"
+    },
+    {
+      "key": "chord_4",
+      "name": "Chord 4",
+      "display": "string"
+    },
+    {
+      "key": "chord_5",
+      "name": "Chord 5",
+      "display": "string"
+    },
+    {
+      "key": "chord_6",
+      "name": "Chord 6",
+      "display": "string"
+    },
+    {
+      "key": "chord_7",
+      "name": "Chord 7",
+      "display": "string"
+    },
+    {
+      "key": "chord_8",
+      "name": "Chord 8",
+      "display": "string"
+    },
+    {
+      "key": "phr_1",
+      "name": "Phrase A",
+      "display": "string"
+    },
+    {
+      "key": "phr_2",
+      "name": "Phrase B",
+      "display": "string"
+    },
+    {
+      "key": "phr_3",
+      "name": "Phrase C",
+      "display": "string"
+    },
+    {
+      "key": "phr_4",
+      "name": "Phrase D",
+      "display": "string"
+    },
+    {
+      "key": "now",
+      "name": "Now",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "output",
+      "name": "Output",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "status",
+      "name": "MIDI Out",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "version",
+      "name": "Version",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "roll_1",
+      "name": "Roll 1",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_2",
+      "name": "Roll 2",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_3",
+      "name": "Roll 3",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_4",
+      "name": "Roll 4",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_5",
+      "name": "Roll 5",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_6",
+      "name": "Roll 6",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_7",
+      "name": "Roll 7",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_8",
+      "name": "Roll 8",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_9",
+      "name": "Roll 9",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_10",
+      "name": "Roll 10",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_11",
+      "name": "Roll 11",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_12",
+      "name": "Roll 12",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_13",
+      "name": "Roll 13",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_14",
+      "name": "Roll 14",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_15",
+      "name": "Roll 15",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "roll_16",
+      "name": "Roll 16",
+      "min": 0,
+      "max": 48,
+      "default": 0
+    },
+    {
+      "key": "head_1",
+      "name": "Step 1",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_2",
+      "name": "Step 2",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_3",
+      "name": "Step 3",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_4",
+      "name": "Step 4",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_5",
+      "name": "Step 5",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_6",
+      "name": "Step 6",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_7",
+      "name": "Step 7",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_8",
+      "name": "Step 8",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_9",
+      "name": "Step 9",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_10",
+      "name": "Step 10",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_11",
+      "name": "Step 11",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_12",
+      "name": "Step 12",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_13",
+      "name": "Step 13",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_14",
+      "name": "Step 14",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_15",
+      "name": "Step 15",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "head_16",
+      "name": "Step 16",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    }
+  ]
+}
