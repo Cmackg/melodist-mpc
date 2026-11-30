@@ -2,7 +2,7 @@
 
 Melodies from chords, for Akai MPC standalone hardware (MPC OS 3.10.1 or later; 64-bit and 32-bit MPCs in one
 folder). Pick a chord on the pads and Melodist plays a melody over it, in time with the sequencer; pick another and
-the same melody follows the new chord. Generate new phrases, vary them, and switch between four of them live.
+the same melody follows the new chord. Or set a progression of up to 8 bars and let it play both. Generate new phrases, vary them, and switch between four of them live.
 
 ![Melodist](docs/melodist.png)
 
@@ -16,17 +16,24 @@ the same melody follows the new chord. Generate new phrases, vary them, and swit
   the playhead under it.
 - **CHORD HOLD:** LATCH (the melody plays on after the pad is let go; STOP or the lit tile ends it) or HELD (only
   while a chord pad is down).
+- **PROGRESSION** (PROG page): Melodist plays a chord progression by itself, one chord a bar for up to 8 bars (each
+  bar one of the eight chord pads' chords, or REST), looping. With the sequencer playing it starts on the song's first
+  bar; stopped, any chord pad starts it from bar 1 and STOP ends it. A melody note held over a chord change ends there
+  unless it belongs to the new chord.
 - **Timing:** with the sequencer playing, the phrase sits on the bars (its step = the song's 16th, so a loop or a
   jump never shifts it) and chord pads recorded into the sequence change the chord on cue. Stopped, a chord pad starts
   it at once at the project tempo.
 
+![The PROG page](docs/melodist-prog.png)
+
 ## Shaping the melody (MELODY)
 Every control reshapes the phrase on show (the same seed), so turn them while it plays:
-- **LENGTH** 1, 2 or 4 bars, **GRID** 1/8 or 1/16, **DENSITY** how many steps get a note, **SYNCOPATION** pushes
+- **LENGTH** 1, 2, 4 or 8 bars, **GRID** 1/8 or 1/16, **DENSITY** how many steps get a note, **SYNCOPATION** pushes
   them off the beat, **SWING**, **GATE** how long each note holds.
 - **CONTOUR** FREE, RISE, FALL, ARCH, DIP or WAVE; **RANGE** 1, 1.5 or 2 octaves; **SMOOTH** steps (high) or leaps
   (low); **CHORD TONES** how many notes off the beat are chord tones (on the beat they always are, and the phrase
-  ends on the root); **REPEAT** how often a bar answers the first one (A A', A A' A B); **REGISTER**, **VELOCITY**,
+  ends on the root); **REPEAT** how often a bar answers the first one (A A', A A' A B; 8 bars repeat those four with a new
+  ending); **REGISTER**, **VELOCITY**,
   **ACCENT** (louder on the beat).
 
 ## Where the notes go

@@ -54,7 +54,8 @@
       "options": [
         "1 Bar",
         "2 Bars",
-        "4 Bars"
+        "4 Bars",
+        "8 Bars"
       ],
       "default": 1,
       "qlink_ticks": 6
@@ -796,6 +797,304 @@
       "min": 0,
       "max": 1,
       "default": 0
+    },
+    {
+      "key": "prog",
+      "name": "Progression",
+      "options": [
+        "Off",
+        "On"
+      ],
+      "default": 0,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "prog_len",
+      "name": "Prog Length",
+      "min": 1,
+      "max": 8,
+      "default": 4,
+      "display": "int"
+    },
+    {
+      "key": "prog_len_prev",
+      "name": "Prog Length -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_len",
+      "step_delta": -1
+    },
+    {
+      "key": "prog_len_next",
+      "name": "Prog Length +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_len",
+      "step_delta": 1
+    },
+    {
+      "key": "prog_len_name",
+      "name": "Prog Length Name",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "prog_1",
+      "name": "Bar 1 Chord",
+      "min": 0,
+      "max": 8,
+      "default": 1,
+      "display": "int"
+    },
+    {
+      "key": "prog_1_prev",
+      "name": "Bar 1 -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_1",
+      "step_delta": -1
+    },
+    {
+      "key": "prog_1_next",
+      "name": "Bar 1 +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_1",
+      "step_delta": 1
+    },
+    {
+      "key": "prog_name_1",
+      "name": "Bar 1 Name",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "prog_2",
+      "name": "Bar 2 Chord",
+      "min": 0,
+      "max": 8,
+      "default": 6,
+      "display": "int"
+    },
+    {
+      "key": "prog_2_prev",
+      "name": "Bar 2 -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_2",
+      "step_delta": -1
+    },
+    {
+      "key": "prog_2_next",
+      "name": "Bar 2 +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_2",
+      "step_delta": 1
+    },
+    {
+      "key": "prog_name_2",
+      "name": "Bar 2 Name",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "prog_3",
+      "name": "Bar 3 Chord",
+      "min": 0,
+      "max": 8,
+      "default": 4,
+      "display": "int"
+    },
+    {
+      "key": "prog_3_prev",
+      "name": "Bar 3 -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_3",
+      "step_delta": -1
+    },
+    {
+      "key": "prog_3_next",
+      "name": "Bar 3 +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_3",
+      "step_delta": 1
+    },
+    {
+      "key": "prog_name_3",
+      "name": "Bar 3 Name",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "prog_4",
+      "name": "Bar 4 Chord",
+      "min": 0,
+      "max": 8,
+      "default": 5,
+      "display": "int"
+    },
+    {
+      "key": "prog_4_prev",
+      "name": "Bar 4 -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_4",
+      "step_delta": -1
+    },
+    {
+      "key": "prog_4_next",
+      "name": "Bar 4 +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_4",
+      "step_delta": 1
+    },
+    {
+      "key": "prog_name_4",
+      "name": "Bar 4 Name",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "prog_5",
+      "name": "Bar 5 Chord",
+      "min": 0,
+      "max": 8,
+      "default": 1,
+      "display": "int"
+    },
+    {
+      "key": "prog_5_prev",
+      "name": "Bar 5 -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_5",
+      "step_delta": -1
+    },
+    {
+      "key": "prog_5_next",
+      "name": "Bar 5 +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_5",
+      "step_delta": 1
+    },
+    {
+      "key": "prog_name_5",
+      "name": "Bar 5 Name",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "prog_6",
+      "name": "Bar 6 Chord",
+      "min": 0,
+      "max": 8,
+      "default": 3,
+      "display": "int"
+    },
+    {
+      "key": "prog_6_prev",
+      "name": "Bar 6 -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_6",
+      "step_delta": -1
+    },
+    {
+      "key": "prog_6_next",
+      "name": "Bar 6 +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_6",
+      "step_delta": 1
+    },
+    {
+      "key": "prog_name_6",
+      "name": "Bar 6 Name",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "prog_7",
+      "name": "Bar 7 Chord",
+      "min": 0,
+      "max": 8,
+      "default": 4,
+      "display": "int"
+    },
+    {
+      "key": "prog_7_prev",
+      "name": "Bar 7 -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_7",
+      "step_delta": -1
+    },
+    {
+      "key": "prog_7_next",
+      "name": "Bar 7 +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_7",
+      "step_delta": 1
+    },
+    {
+      "key": "prog_name_7",
+      "name": "Bar 7 Name",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "prog_8",
+      "name": "Bar 8 Chord",
+      "min": 0,
+      "max": 8,
+      "default": 5,
+      "display": "int"
+    },
+    {
+      "key": "prog_8_prev",
+      "name": "Bar 8 -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_8",
+      "step_delta": -1
+    },
+    {
+      "key": "prog_8_next",
+      "name": "Bar 8 +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "prog_8",
+      "step_delta": 1
+    },
+    {
+      "key": "prog_name_8",
+      "name": "Bar 8 Name",
+      "display": "string",
+      "type": "readout"
     }
   ]
 }

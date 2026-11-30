@@ -26,8 +26,8 @@
 #include <string.h>
 
 #define SR 44100
-#define MEL_VERSION "1.0.0"
-#define MAX_STEPS 64            /* 4 bars of 16ths */
+#define MEL_VERSION "1.1.0"
+#define MAX_STEPS 128           /* 8 bars of 16ths */
 #define LATE_MS 400             /* our own notes coming back into this track, at most this late */
 #define ROLL_N 16               /* the phrase roll: one bar, a meter a 16th */
 #define ROLL_TOP 24             /* roll heights 1..24 (onset), 25..48 the same height held */
@@ -42,7 +42,8 @@ enum {
     P_CONTOUR, P_RANGE, P_REGISTER, P_SMOOTH, P_CTONES, P_REPEAT, P_VELOCITY, P_ACCENT,
     P_PHRASE, P_SEED, P_VAR = P_SEED + 4, P_PREV = P_VAR + 4,
     P_HOLD = P_PREV + 4, P_PAD_BASE, P_CHANNEL, P_CHORD_OUT, P_CHORD_CH, P_CHORD_OCT, P_SOUND, P_LEVEL, P_MUTE,
-    NUM_P
+    P_PROG, P_PROG_LEN, P_PROG1,   /* PROGRESSION: on, its length in bars, each bar's chord (0 rest, 1-8 a chord pad) */
+    NUM_P = P_PROG1 + 8
 };
 static const struct { const char *key; int min, max, def; } PDEF[NUM_P] = {
     {"key", 0, 11, 0}, {"scale", 0, NUM_SCALES - 1, SCALE_MAJOR}, {"source", 0, 1, SRC_SCALE},
@@ -51,7 +52,7 @@ static const struct { const char *key; int min, max, def; } PDEF[NUM_P] = {
     {"cust_root_5", 0, 11, 7}, {"cust_root_6", 0, 11, 9}, {"cust_root_7", 0, 11, 11}, {"cust_root_8", 0, 11, 0},
     {"cust_qual_1", 0, 127, 0}, {"cust_qual_2", 0, 127, 1}, {"cust_qual_3", 0, 127, 1}, {"cust_qual_4", 0, 127, 0},
     {"cust_qual_5", 0, 127, 0}, {"cust_qual_6", 0, 127, 1}, {"cust_qual_7", 0, 127, 2}, {"cust_qual_8", 0, 127, 0},
-    {"length", 0, 2, 1}, {"grid", 0, 1, 1}, {"density", 0, 100, 55}, {"sync", 0, 100, 25}, {"swing", 50, 75, 50},
+    {"length", 0, 3, 1}, {"grid", 0, 1, 1}, {"density", 0, 100, 55}, {"sync", 0, 100, 25}, {"swing", 50, 75, 50},
     {"gate", 10, 100, 85},
     {"contour", 0, NUM_CONTOURS - 1, CT_FREE}, {"range", 0, 2, 1}, {"register", 0, 4, 2}, {"smooth", 0, 100, 70},
     {"chord_tones", 0, 100, 55}, {"repeat", 0, 100, 50}, {"velocity", 1, 127, 100}, {"accent", 0, 100, 40},
@@ -62,11 +63,14 @@ static const struct { const char *key; int min, max, def; } PDEF[NUM_P] = {
     {"hold", 0, 1, HOLD_LATCH}, {"pad_base", 0, 112, 36}, {"channel", 1, 16, 2},
     {"chord_out", 0, 1, 0}, {"chord_ch", 1, 16, 3}, {"chord_oct", 0, 4, 1},
     {"sound", 0, 1, 1}, {"synth_level", 0, 100, 70}, {"mute", 0, 1, 0},
+    {"prog", 0, 1, 0}, {"prog_len", 1, 8, 4},
+    {"prog_1", 0, 8, 1}, {"prog_2", 0, 8, 6}, {"prog_3", 0, 8, 4}, {"prog_4", 0, 8, 5},
+    {"prog_5", 0, 8, 1}, {"prog_6", 0, 8, 3}, {"prog_7", 0, 8, 4}, {"prog_8", 0, 8, 5},
 };
 
 /* one phrase: per 16th step, a note starts there (len > 0) or not */
 typedef struct {
-    int n;                          /* steps: 16, 32 or 64 */
+    int n;                          /* steps: 16, 32, 64 or 128 */
     unsigned char len[MAX_STEPS];   /* 0: no note starts here; else its length in 16ths, to the next note */
     signed char pos[MAX_STEPS];     /* scale steps above (below) the chord's root, around the register */
     unsigned char ct[MAX_STEPS];    /* 0: any scale note, 1: a chord tone, 2: the root (the phrase's last note) */
@@ -87,6 +91,8 @@ typedef struct {
     int playing;                    /* the host transport, as song_pos last said */
     int song;                       /* song_pos has been called (the host gives a position) */
     int running;                    /* the melody is stepping (transport, or the free clock) */
+    int prog_stopped;               /* PROGRESSION, transport playing: STOP pressed (a chord pad starts it again) */
+    int prog_bar;                   /* the progression bar last played, -1 none */
     int free_clock;                 /* stopped transport: a pad started our own clock */
     double sent_to;                 /* everything before this beat was sent */
     double free_pos;                /* free clock position, beats */
@@ -196,20 +202,23 @@ static void gen_rhythm(const inst_t *s, rng_t *r, unsigned char *on16) {
 static void gen_phrase(const inst_t *s, phrase_t *ph) {
     int a = clampi(s->p[P_PHRASE], 0, 3);
     rng_t r = {mix_seed((unsigned)s->p[P_SEED + a], 0)};
-    int bars = 1 << clampi(s->p[P_LENGTH], 0, 2), n = 16 * bars;
+    int bars = 1 << clampi(s->p[P_LENGTH], 0, 3), n = 16 * bars;
     int half = range_steps(s->p[P_RANGE]) / 2;
     float rep = s->p[P_REPEAT] / 100.0f, ct = s->p[P_CTONES] / 100.0f, acc = s->p[P_ACCENT] / 100.0f;
     memset(ph, 0, sizeof *ph);
     ph->n = n;
     unsigned char on[MAX_STEPS];
     signed char pos[MAX_STEPS];
-    int src[4] = {-1, -1, -1, -1};
-    /* bar form: a second bar answers the first (A A'), four go A A' A B: a repeated bar keeps the rhythm and
-     * the shape, then its last notes go their own way, so it answers instead of echoing */
+    int src[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+    /* bar form: a second bar answers the first (A A'), four go A A' A B, eight repeat those four with a new end: a
+     * repeated bar keeps the rhythm and the shape, then its last notes go their own way, so it answers instead of
+     * echoing */
     for (int b = 0; b < bars; b++) {
+        if (b >= 4) { if (runi(&r) < rep) src[b] = b - 4; continue; }
         if (b > 0 && runi(&r) < rep) src[b] = b == 3 ? 1 : 0;
         if (b == 3 && src[3] >= 0 && runi(&r) < 0.5f) src[3] = -1;   /* the B */
     }
+    if (bars == 8 && src[7] >= 0 && runi(&r) < 0.6f) src[7] = -1;   /* the second half ends its own way */
     int prev = (int)contour(s->p[P_CONTOUR], 0, half, bars);
     if (prev > 98) prev = rint_(&r, 3) - 1;
     for (int b = 0; b < bars; b++) {
@@ -349,6 +358,18 @@ static void chord_stop(inst_t *s) {
     s->chord_n = 0;
 }
 
+/* a chord change: a melody note still sounding ends unless it is a tone of the new chord (no held clash) */
+static void mel_follow(inst_t *s) {
+    if (s->mel_note < 0) return;
+    if (s->slot >= 0) {
+        chord_t c;
+        slot_chord(s, s->slot, &c);
+        int pc = ((s->mel_note - c.root) % 12 + 12) % 12;
+        for (int t = 0; t < c.n; t++) if (c.iv[t] % 12 == pc) return;
+    }
+    mel_stop(s);
+}
+
 /* CHORD OUT: the chord picked, voiced close around CHORD OCTAVE and led from the last one, on Chord Out */
 static void chord_start(inst_t *s) {
     chord_stop(s);
@@ -418,8 +439,26 @@ static double step_time(const inst_t *s, long k) {
     return t;
 }
 
+/* PROGRESSION: the chord for 16th k, from its bar (bar 1 = the song's first bar, or where the free clock started) */
+static int prog_slot(const inst_t *s, long k, int *bar) {
+    int len = clampi(s->p[P_PROG_LEN], 1, 8);
+    long q = k - s->k_base;
+    int b = (int)(((q >= 0 ? q / 16 : -((-q + 15) / 16)) % len + len) % len);
+    if (bar) *bar = b;
+    return s->p[P_PROG1 + b] - 1;
+}
+
 static void play_step(inst_t *s, long k) {
     if (s->dirty) regen(s);
+    if (s->p[P_PROG]) {
+        int slot = prog_slot(s, k, &s->prog_bar);
+        if (slot != s->slot) {
+            s->slot = slot;
+            if (slot >= 0) chord_start(s);
+            else chord_stop(s);
+            mel_follow(s);
+        }
+    }
     int n = s->ph.n, i = (int)(((k - s->k_base) % n + n) % n);
     s->step = i;
     update_roll(s, i / 16);
@@ -473,7 +512,7 @@ static void free_start(inst_t *s) {
 
 static void stop_all(inst_t *s) {
     mel_stop(s);
-    s->running = s->playing && s->slot >= 0;
+    s->running = s->playing && (s->p[P_PROG] ? !s->prog_stopped : s->slot >= 0);
     if (!s->playing) s->free_clock = 0;
     set_head(s, -1);
 }
@@ -488,13 +527,14 @@ static void song_pos(void *inst, double ppq, double bpm, int playing, int frames
             mel_stop(s);
             s->playing = 1;
             s->free_clock = 0;
+            s->prog_stopped = 0;
             s->k_base = 0;
             anchor(s, ppq - 0.002);
         } else if (fabs(ppq - s->sent_to) > 1.0) {  /* a loop or a locate */
             mel_stop(s);
             anchor(s, ppq < s->sent_to ? ppq : ppq - 0.002);
         }
-        s->running = s->slot >= 0;
+        s->running = s->p[P_PROG] ? !s->prog_stopped : s->slot >= 0;
         double end = ppq + blk;
         if (end > s->sent_to) { span(s, s->sent_to, end); s->sent_to = end; }
         return;
@@ -504,6 +544,7 @@ static void song_pos(void *inst, double ppq, double bpm, int playing, int frames
         s->free_clock = 0;
         s->running = 0;
         mel_stop(s);
+        if (s->p[P_PROG]) { s->slot = -1; chord_stop(s); s->prog_bar = -1; }
         set_head(s, -1);
     }
     if (s->free_clock && s->running) {
@@ -516,14 +557,22 @@ static void song_pos(void *inst, double ppq, double bpm, int playing, int frames
 /* ------------------------------------------------------------------ input */
 
 static void pick_chord(inst_t *s, int slot) {
+    if (s->p[P_PROG]) {   /* the progression picks the chords: a pad only starts it (again) */
+        s->prog_stopped = 0;
+        if (s->playing) s->running = 1;
+        else if (!s->free_clock) free_start(s);
+        return;
+    }
     int changed = slot != s->slot;
     s->slot = slot;
     if (changed || !s->chord_n) chord_start(s);
+    if (changed) mel_follow(s);
     if (s->playing) s->running = 1;
     else if (!s->free_clock) free_start(s);
 }
 
 static void release_chord(inst_t *s) {
+    if (s->p[P_PROG]) { s->prog_stopped = 1; s->prog_bar = -1; }
     s->slot = -1;
     chord_stop(s);
     stop_all(s);
@@ -609,6 +658,7 @@ static void *create(const char *dir) {
     s->mel_note = -1;
     s->step = -1;
     s->head = -1;
+    s->prog_bar = -1;
     s->bpm = 120;
     s->rng = 0x6d2b79f5u;
     s->lim = 1.0f;
@@ -631,7 +681,7 @@ static void render(void *inst, int16_t *out, int frames) {
     for (int a = 0; a < TAP_CHORD0; a++) if (a != TAP_PANIC && (taps & (1u << a))) action(s, a);
     for (int c = 0; c < NUM_SLOTS; c++)
         if (taps & (1u << (TAP_CHORD0 + c))) {
-            if (s->slot == c && s->p[P_HOLD] == HOLD_LATCH) release_chord(s);   /* a lit tile tapped again stops */
+            if (s->slot == c && s->p[P_HOLD] == HOLD_LATCH && s->running) release_chord(s);   /* a lit tile tapped again stops */
             else pick_chord(s, c);
         }
     if (!s->song) song_pos(s, -1, 0, 0, frames);   /* no host position (tests, other hosts): the free clock */
@@ -694,6 +744,11 @@ static void set_param(void *inst, const char *key, const char *val) {
             bump(s);
         }
         if (i == P_SOUND && !v) synth_all_off(&s->synth);
+        if (i == P_PROG) {   /* on: the progression takes over from the next 16th; off: back to the pads, stopped */
+            mel_stop(s); chord_stop(s); s->slot = -1; s->prog_bar = -1; s->prog_stopped = 0;
+            s->running = 0; s->free_clock = 0; set_head(s, -1);
+        }
+        if (i >= P_PROG_LEN && i < P_PROG1 + 8) bump(s);
         return;
     }
     if ((k = indexed(key, "chord_", NUM_SLOTS)) >= 0) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << (TAP_CHORD0 + k)); if (s->p[P_SOURCE] == SRC_CUSTOM) s->p[P_EDIT] = k; return; }
@@ -762,11 +817,25 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
         static const char *const NM[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
         return snprintf(buf, len, "%d (%s%d)", s->p[P_PAD_BASE], NM[s->p[P_PAD_BASE] % 12], s->p[P_PAD_BASE] / 12 - 2) + 1;
     }
+    if ((k = indexed(key, "prog_name_", 8)) >= 0) {   /* "6  Am7", "REST"; in brackets past LENGTH (not played) */
+        int v = s->p[P_PROG1 + k];
+        char nm[32] = "REST";
+        if (v > 0) { chord_t c; slot_chord(s, v - 1, &c); chord_name(&c, flats(s), nm, sizeof nm); }
+        char num[16] = "";
+        if (v > 0) snprintf(num, sizeof num, "%d  ", v);
+        if (k >= s->p[P_PROG_LEN]) return snprintf(buf, len, "(%s%s)", num, nm) + 1;   /* past LENGTH: not played */
+        return snprintf(buf, len, "%s%s", num, nm) + 1;
+    }
+    if (!strcmp(key, "prog_len_name")) return snprintf(buf, len, "%d BAR%s", s->p[P_PROG_LEN], s->p[P_PROG_LEN] > 1 ? "S" : "") + 1;
     if (!strcmp(key, "now")) {   /* "Am7  >  PHRASE B  >  BAR 2/4" */
         char nm[32] = "-";
         if (s->slot >= 0) { chord_t c; slot_chord(s, s->slot, &c); chord_name(&c, flats(s), nm, sizeof nm); }
         int bars = s->ph.n / 16;
         if (s->p[P_MUTE]) return snprintf(buf, len, "%s   MUTED   PHRASE %c", nm, 'A' + s->p[P_PHRASE]) + 1;
+        if (s->p[P_PROG] && s->running && s->prog_bar >= 0)
+            return snprintf(buf, len, "%s   PROG BAR %d/%d   PHRASE %c", s->slot >= 0 ? nm : "REST", s->prog_bar + 1,
+                            s->p[P_PROG_LEN], 'A' + s->p[P_PHRASE]) + 1;
+        if (s->p[P_PROG]) return snprintf(buf, len, "PROGRESSION: PLAY, OR A CHORD PAD   PHRASE %c", 'A' + s->p[P_PHRASE]) + 1;
         if (s->slot < 0) return snprintf(buf, len, "PICK A CHORD (PADS 1-8)   PHRASE %c", 'A' + s->p[P_PHRASE]) + 1;
         return snprintf(buf, len, "%s   PHRASE %c   BAR %d/%d%s", nm, 'A' + s->p[P_PHRASE], s->roll_bar + 1, bars,
                         s->playing ? "" : s->free_clock ? "   FREE" : "") + 1;

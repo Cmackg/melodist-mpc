@@ -32,7 +32,7 @@ P = [
     enum("contour", "Contour", ["Free", "Rise", "Fall", "Arch", "Dip", "Wave"]),
     enum("range", "Range", ["1 Oct", "1.5 Oct", "2 Oct"], 1),
     enum("register", "Register", OCT, 2),
-    enum("length", "Length", ["1 Bar", "2 Bars", "4 Bars"], 1),
+    enum("length", "Length", ["1 Bar", "2 Bars", "4 Bars", "8 Bars"], 1),
     enum("grid", "Grid", ["1/8", "1/16"], 1),
     num("sync", "Syncopation", 0, 100, 25, "%"),
     num("swing", "Swing", 50, 75, 50, "%"),
@@ -70,6 +70,12 @@ P = [
     # the phrase roll: one bar, a meter a 16th (0 rest, 1-24 a note's height, 25-48 held); the playhead under it
     *[num("roll_%d" % i, "Roll %d" % i, 0, 48, 0) for i in range(1, 17)],
     *[num("head_%d" % i, "Step %d" % i, 0, 1, 0) for i in range(1, 17)],
+    # (1.1: after the 1.0 list, so a saved project's host indexes stay put)
+    # progression: a chord per bar, 0 = rest, 1-8 = the chord pads
+    enum("prog", "Progression", ["Off", "On"]),
+    num("prog_len", "Prog Length", 1, 8, 4), *stepper("prog_len", "Prog Length"), readout("prog_len_name", "Prog Length Name"),
+    *[x for i, d in enumerate([1, 6, 4, 5, 1, 3, 4, 5], 1) for x in
+      [num("prog_%d" % i, "Bar %d Chord" % i, 0, 8, d), *stepper("prog_%d" % i, "Bar %d" % i), readout("prog_name_%d" % i, "Bar %d Name" % i)]],
 ]
 for p in P:
     if p.get("display") == "int" and "unit" not in p and p["key"].startswith(("roll_", "head_")): p.pop("display")

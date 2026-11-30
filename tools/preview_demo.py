@@ -3,7 +3,9 @@
 on it (the roll from its filmstrips, the playhead, lit tiles, MPC's live text at its size). Offline approximation:
 MPC draws its own text and tile highlight; this stands in for them.
 
-    python3 tools/preview_demo.py <mpc-vst-plugins checkout> <demo_dump binary> docs/melodist.png
+    python3 tools/preview_demo.py <mpc-vst-plugins checkout> <demo_dump binary> docs/melodist.png [tab] [state]
+
+tab: PLAY (default) or PROG; state: the engine state to start from (default "seed_a=12;").
 """
 import os
 import re
@@ -12,6 +14,8 @@ import sys
 import tempfile
 
 MV, DUMP, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
+TAB = sys.argv[4] if len(sys.argv) > 4 else "PLAY"
+STATE = sys.argv[5] if len(sys.argv) > 5 else "seed_a=12;"
 sys.path.insert(0, os.path.join(MV, "tools"))
 from PIL import Image, ImageDraw, ImageFont   # noqa: E402
 import studio                                   # noqa: E402
@@ -22,14 +26,15 @@ FONT = os.path.join(MV, "tools", "html_art", "fonts", "TitilliumWeb-SemiBold.ttf
 DY = 86                      # layout y = skin y + 86
 AMBER, CORAL, INK, TILE_ON = (0xff, 0xb8, 0x3d), (0xff, 0x5f, 0x6d), (0xf4, 0xf1, 0xea), (0x6b, 0x4a, 0x16)
 
-vals = dict(l.split("=", 1) for l in subprocess.run([DUMP, "seed_a=12;", "700"], capture_output=True, text=True,
+vals = dict(l.split("=", 1) for l in subprocess.run([DUMP, STATE, "700"], capture_output=True, text=True,
                                                      check=True).stdout.splitlines())
 tmp = tempfile.mkdtemp()
 studio.preview(os.path.join(VST, "build", "skin", "Cmackg - VST - Melodist", "Plugin Skins"), os.path.join(tmp, "p_%d.png"))
-img = Image.open(os.path.join(tmp, "p_0.png")).convert("RGBA")
+TABS = re.findall(r"^\[tab (\w+)\]", open(os.path.join(VST, "layout.conf")).read(), re.M)
+img = Image.open(os.path.join(tmp, "p_%d.png" % TABS.index(TAB))).convert("RGBA")
 d = ImageDraw.Draw(img)
 f_tile, f_read = ImageFont.truetype(FONT, 30), ImageFont.truetype(FONT, 24)
-layout = open(os.path.join(VST, "layout.conf")).read().split("[tab MELODY]")[0]
+layout = open(os.path.join(VST, "layout.conf")).read().split("[tab %s]" % TAB)[1].split("[tab ")[0]
 
 
 def kv(line):
@@ -61,6 +66,9 @@ for line in layout.splitlines():
         s = strips.setdefault(a["strip"], Image.open(os.path.join(VST, a["strip"])).convert("RGBA"))
         f = max(0, min(frames - 1, int(vals.get(a["key"], "0"))))
         img.alpha_composite(s.crop((0, f * h, w, f * h + h)), (cx - w // 2, cy - h // 2 - DY))
+    if line.startswith("stepper ") and "get=" in line:
+        a = {k: v.strip('"') for k, v in kv(line).items()}
+        d.text((int(a["cx"]), int(a["cy"]) - DY), vals.get(a["get"], ""), font=f_read, fill=INK, anchor="mm")
     if line.startswith("readout "):
         a = {k: v.strip('"') for k, v in kv(line).items()}
         cx, cy = int(a["cx"]), int(a["cy"]) - DY

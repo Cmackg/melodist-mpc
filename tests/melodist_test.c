@@ -13,10 +13,10 @@
 
 typedef struct {
     int n;
-    unsigned char len[64];
-    signed char pos[64];
-    unsigned char ct[64];
-    unsigned char vel[64];
+    unsigned char len[128];
+    signed char pos[128];
+    unsigned char ct[128];
+    unsigned char vel[128];
 } phrase_t;   /* the engine's layout */
 const phrase_t *melodist_phrase(void *inst);
 int melodist_step(void *inst);
@@ -70,6 +70,20 @@ static void test_phrase(void) {
     CHECK(a.n == 32, "default 2 bars (%d steps)", a.n);
     seti(s, "length", 0); CHECK(melodist_phrase(s)->n == 16, "1 bar");
     seti(s, "length", 2); CHECK(melodist_phrase(s)->n == 64, "4 bars");
+    seti(s, "length", 3); CHECK(melodist_phrase(s)->n == 128, "8 bars");
+    {   /* 8 bars: every bar has notes, and with REPEAT high the second half echoes the first's rhythm */
+        int silent = 0, echoes = 0;
+        seti(s, "repeat", 100);
+        for (int seed = 1; seed <= 50; seed++) {
+            char st[64]; snprintf(st, sizeof st, "seed_a=%d;", seed); set(s, "state", st);
+            const phrase_t *ph = melodist_phrase(s);
+            for (int b = 0; b < 8; b++) { int k = 0; for (int i = 0; i < 16; i++) k += ph->len[16 * b + i] > 0; if (!k && b < 1) silent++; }
+            int same = 1; for (int i = 0; i < 11; i++) same &= (ph->len[16 * 4 + i] > 0) == (ph->len[i] > 0);
+            echoes += same;
+        }
+        CHECK(!silent && echoes >= 45, "8 bars, REPEAT 100: bar 5 starts like bar 1 in %d/50", echoes);
+        seti(s, "repeat", 50);
+    }
     /* density and the rest of the controls, over many seeds */
     int lo = 0, hi = 0, empty_bar = 0, out_of_range = 0, odd_on_8ths = 0, bad_len = 0, cover = 0, steps = 0;
     for (int seed = 1; seed <= 200; seed++) {
@@ -278,6 +292,91 @@ static void test_timing(void) {
     E->destroy(s);
 }
 
+/* PROGRESSION: a chord a bar from the song's first bar, played and looped by itself; REST bars silent */
+static void test_progression(void) {
+    void *s = E->create(NULL);
+    seti(s, "chord_out", 1);
+    seti(s, "prog", 1);
+    /* C, Am, rest, G; legato and sparse, so notes run over the bar lines */
+    set(s, "state", "prog_len=4;prog_1=1;prog_2=6;prog_3=0;prog_4=5;gate=100;density=25;chord_tones=0;seed_a=7;");
+    static const int ROOT[4] = {0, 9, -1, 7};   /* -1: rest */
+    double bpm = 120, blk_b = 128 * bpm / 60 / 44100, t = 0;
+    int bad_tile = 0, bad_chord = 0, rest_notes = 0, bar_notes[4] = {0}, chord_mask[9] = {0}, held_clash = 0, mel = -1, mel_bar = -1;
+    ev_n = 0;
+    for (int b = 0; t < 32.0; b++) {   /* two times round the 4 bars */
+        int before = ev_n;
+        E->song_pos(s, t, bpm, 1, 128); E->render(s, blk, 128);
+        double mid = t + blk_b * 0.5;
+        int bar = ((int)floor(mid / 4.0)) % 4;
+        double in_bar = fmod(mid, 4.0);
+        if (in_bar > 0.1 && in_bar < 3.9) {
+            char k[24];
+            for (int c = 1; c <= 8; c++) {
+                snprintf(k, sizeof k, "chord_%d_on", c);
+                int want = (bar == 0 && c == 1) || (bar == 1 && c == 6) || (bar == 3 && c == 5);
+                if (geti(s, k) != want) bad_tile++;
+            }
+        }
+        for (int e = before; e < ev_n; e++) {
+            if (!ev[e][3]) continue;
+            if (ev[e][0] == 1) { chord_mask[(int)floor(mid / 4.0)] |= 1 << (ev[e][2] % 12); continue; }
+            mel = ev[e][2]; mel_bar = bar;
+            if (ROOT[bar] < 0) { rest_notes++; continue; }
+            bar_notes[bar]++;
+            /* every melody note is in C major, and the chord the bar names is the one sounding on Chord Out */
+            int n = ev[e][2] % 12;
+            if (n == 1 || n == 3 || n == 6 || n == 8 || n == 10) bad_chord++;
+        }
+        /* the melody note still on: if it was started in another bar, it must be a tone of this bar's chord */
+        for (int e = before; e < ev_n; e++) if (ev[e][0] == 0 && !ev[e][3] && ev[e][2] == mel) mel = -1;
+        if (mel >= 0 && mel_bar != bar && in_bar > 0.05) {
+            static const int TONES[4] = {0x891, 0x291, 0, 0x8a4};
+            if (!(TONES[bar] >> (mel % 12) & 1)) held_clash++;
+            mel_bar = bar;
+        }
+        t += blk_b;
+    }
+    static const int MASK[4] = {1 << 0 | 1 << 4 | 1 << 7 | 1 << 11, 1 << 9 | 1 << 0 | 1 << 4 | 1 << 7, 0, 1 << 7 | 1 << 11 | 1 << 2 | 1 << 5};
+    int chord_pcs_ok = 1;
+    char chord_msg[128] = "";
+    for (int i = 0; i < 8; i++) {
+        /* (the last block before beat 32 already sends bar 1's chord: a block's notes go out at its start) */
+        if (i < 7 ? chord_mask[i] != MASK[i % 4] : (chord_mask[i] & MASK[3]) != MASK[3]) chord_pcs_ok = 0;
+        snprintf(chord_msg + strlen(chord_msg), sizeof chord_msg - strlen(chord_msg), "%x ", chord_mask[i]);
+    }
+    CHECK(!bad_tile, "the lit tile follows the bars (%d blocks wrong)", bad_tile);
+    CHECK(!rest_notes, "a REST bar plays no melody (%d notes)", rest_notes);
+    CHECK(!held_clash, "no melody note held into a chord it isn't part of (%d)", held_clash);
+    CHECK(bar_notes[0] && bar_notes[1] && bar_notes[3] && !bad_chord, "bars 1, 2, 4 play (%d %d %d notes), all in the key",
+          bar_notes[0], bar_notes[1], bar_notes[3]);
+    /* Chord Out: Cmaj7, Am7, nothing in the rest bar, G7, each started at its bar, twice */
+    CHECK(chord_pcs_ok, "Chord Out: Cmaj7, Am7, nothing, G7 in their bars (%s)", chord_msg);
+    E->song_pos(s, t, bpm, 0, 128); E->render(s, blk, 128);   /* stop */
+    idle(s, 5);
+    CHECK(balanced(0, NULL), "transport stopped: everything off");
+    /* stopped: a chord pad starts it from bar 1 (any pad), STOP ends it */
+    ev_n = 0;
+    pad(s, 6, 1); pad(s, 6, 0); idle(s, 2);
+    CHECK(geti(s, "chord_1_on") == 1 && ons(1) >= 3, "stopped: pad 7 starts the progression at bar 1 (C on Chord Out)");
+    idle(s, (int)(2.2 * 44100 / 128));
+    CHECK(geti(s, "chord_6_on") == 1, "two seconds on (120 BPM): bar 2, Am");
+    char b[96]; E->get_param(s, "now", b, sizeof b);
+    CHECK(strstr(b, "PROG BAR 2/4") != NULL, "now: '%s'", b);
+    pad(s, 15, 1); pad(s, 15, 0); idle(s, 400);
+    int n = ons(0);
+    idle(s, 400);
+    CHECK(ons(0) == n && balanced(0, NULL) && geti(s, "chord_6_on") == 0, "STOP ends it, everything off");
+    /* the bar names on the PROG page */
+    E->get_param(s, "prog_name_2", b, sizeof b); CHECK(!strcmp(b, "6  Am7"), "bar 2 '%s'", b);
+    E->get_param(s, "prog_name_3", b, sizeof b); CHECK(!strcmp(b, "REST"), "bar 3 '%s'", b);
+    E->get_param(s, "prog_name_5", b, sizeof b); CHECK(b[0] == '(', "bar 5 past LENGTH 4: '%s'", b);
+    /* PROGRESSION off: the pads pick chords again */
+    seti(s, "prog", 0);
+    pad(s, 4, 1); idle(s, 5);
+    CHECK(geti(s, "chord_5_on") == 1, "PROGRESSION off: pad 5 picks G7 again");
+    E->destroy(s);
+}
+
 static void test_free_and_pads(void) {
     void *s = E->create(NULL);
     ev_n = 0;
@@ -418,6 +517,7 @@ int main(void) {
     test_phrase();
     test_pitch();
     test_timing();
+    test_progression();
     test_free_and_pads();
     test_outputs();
     test_screen_and_state();
