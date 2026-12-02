@@ -85,7 +85,7 @@ ziglang`). No Docker.
 parameter list, `tools/make_art.py` the roll images and the browser tile.
 
 ## Status
-Offline: every test passes. Not yet run on a device.
+Offline: every test passes. Run on an MPC Live III (MPC OS 3.10.1), 1.2.6: see [tested.json](tested.json).
 
 ## Licence and credits
 MIT, see [LICENSE](LICENSE). Chord theory, the MIDI-out port and the preview synth come from **Chordsmith** (MIT,
