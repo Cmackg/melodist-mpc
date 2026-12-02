@@ -625,6 +625,8 @@ static void test_start_stop(void) {
     ev_n = 0; set(s, "stop", "1"); idle(s, 100);
     CHECK(geti(s, "chord_1_on") == 1, "after CLEAR, START begins with chord 1 (no last chord)");
     set(s, "stop", "1"); idle(s, 1);
+    E->get_param(s, "help_2", b, sizeof b);
+    CHECK(strstr(b, "MELODIST MIDI OUT") && strstr(b, "ANY"), "SETUP's routing help: '%s'", b);
     E->get_param(s, "sent", b, sizeof b);
     CHECK(strstr(b, "SENT: MELODY") != NULL, "SETUP: '%s'", b);
     seti(s, "mute", 1);

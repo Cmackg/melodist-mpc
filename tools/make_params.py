@@ -87,6 +87,9 @@ P = [
     trigger("clear", "Clear All"),
     # (1.2.3) the chord loop's own length (BARS)
     num("loop_len", "Loop Bars", 1, 8, 4), *stepper("loop_len", "Loop Bars"), readout("loop_len_name", "Loop Bars Name"),
+    # (1.2.5) SETUP: the MIDI OUT panel's routing help
+    enum("midi_help", "Routing Help", ["Off", "On"]),
+    *[readout("help_%d" % i, "Help %d" % i) for i in range(1, 5)],
 ]
 for p in P:
     if p.get("display") == "int" and "unit" not in p and p["key"].startswith(("roll_", "head_")): p.pop("display")

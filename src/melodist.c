@@ -26,7 +26,7 @@
 #include <string.h>
 
 #define SR 44100
-#define MEL_VERSION "1.2.4"
+#define MEL_VERSION "1.2.5"
 #define MAX_STEPS 128           /* 8 bars of 16ths */
 #define LATE_MS 400             /* our own notes coming back into this track, at most this late */
 #define ROLL_N 16               /* the phrase roll: one bar, a meter a 16th */
@@ -46,6 +46,7 @@ enum {
     P_LEARN1 = P_PROG1 + 8,        /* LEARN: the note each of the 16 pads sends (-1 none: PAD 1 NOTE, chromatic) */
     P_SET = P_LEARN1 + 16,         /* CHORDS FROM = SET: which of Chordsmith's chord sets */
     P_LOOP_LEN,                    /* BARS: how many bars the chord loop (and BARS) has, apart from the phrase (1.2.3) */
+    P_MIDI_HELP,                   /* SETUP: MIDI OUT shows how to route the ports instead of its controls (screen only) */
     NUM_P
 };
 static const struct { const char *key; int min, max, def; } PDEF[NUM_P] = {
@@ -73,7 +74,7 @@ static const struct { const char *key; int min, max, def; } PDEF[NUM_P] = {
     {"learn_5", -1, 127, -1}, {"learn_6", -1, 127, -1}, {"learn_7", -1, 127, -1}, {"learn_8", -1, 127, -1},
     {"learn_9", -1, 127, -1}, {"learn_10", -1, 127, -1}, {"learn_11", -1, 127, -1}, {"learn_12", -1, 127, -1},
     {"learn_13", -1, 127, -1}, {"learn_14", -1, 127, -1}, {"learn_15", -1, 127, -1}, {"learn_16", -1, 127, -1},
-    {"set", 0, 255, 0}, {"loop_len", 1, 8, 4},
+    {"set", 0, 255, 0}, {"loop_len", 1, 8, 4}, {"midi_help", 0, 1, 0},
 };
 
 /* one phrase: per 16th step, a note starts there (len > 0) or not */
@@ -1116,6 +1117,14 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
         chord_t c; char nm[32];
         slot_chord(s, s->lane[k], &c); chord_name(&c, flats(s), nm, sizeof nm);
         return snprintf(buf, len, "%s", nm) + 1;
+    }
+    if ((k = indexed(key, "help_", 4)) >= 0) {   /* SETUP's routing help (ROUTING HELP on) */
+        static const char *const HELP[4] = {
+            "ROUTE BY PORT: TRACKS IGNORE A PLUGIN PORT'S CHANNEL.",
+            "MELODY TRACK: PORT MELODIST MIDI OUT, CHANNEL ANY.",
+            "CHORD TRACK: PORT MELODIST CHORD OUT, CHANNEL ANY.",
+            "PREFERENCES > MIDI: TRACK ON FOR BOTH. NOT ALL PORTS."};
+        return snprintf(buf, len, "%s", HELP[k]) + 1;
     }
     if (!strcmp(key, "loop_len_name")) return snprintf(buf, len, "%d BAR%s", s->p[P_LOOP_LEN], s->p[P_LOOP_LEN] > 1 ? "S" : "") + 1;
     if (!strcmp(key, "run_name")) return snprintf(buf, len, "%s", s->running ? "STOP" : "START") + 1;

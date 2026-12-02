@@ -60,7 +60,7 @@ Every control reshapes the phrase on show (the same seed), so turn them while it
 The melody leaves on its own MIDI port, **Melodist MIDI Out**; with **CHORD OUT** on, the chord itself on **Melodist
 Chord Out** (CHORD CH, CHORD OCTAVE). MPC OS 3.10.1 ignores a track's MIDI input channel for a plugin port's notes,
 so route by port: one instrument track on MIDI Out, another on Chord Out, both on channel Any (see
-[INSTALL.md](INSTALL.md)). A **preview synth** plays both on Melodist's own track.
+[INSTALL.md](INSTALL.md); the **?** on SETUP's MIDI OUT panel shows it on the MPC). A **preview synth** plays both on Melodist's own track.
 
 Two things learned with Chordsmith on a Live III are built in: a note Melodist sends never has the number of a pad
 you're holding (MPC merges them and loses the pad's release), and its own notes coming back into its track (track

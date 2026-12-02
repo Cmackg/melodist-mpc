@@ -1246,6 +1246,40 @@
       "name": "Loop Bars Name",
       "display": "string",
       "type": "readout"
+    },
+    {
+      "key": "midi_help",
+      "name": "Routing Help",
+      "options": [
+        "Off",
+        "On"
+      ],
+      "default": 0,
+      "qlink_ticks": 6
+    },
+    {
+      "key": "help_1",
+      "name": "Help 1",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "help_2",
+      "name": "Help 2",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "help_3",
+      "name": "Help 3",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "help_4",
+      "name": "Help 4",
+      "display": "string",
+      "type": "readout"
     }
   ]
 }

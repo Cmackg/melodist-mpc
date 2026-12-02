@@ -94,11 +94,29 @@ def tile(scale):
     return img.resize((270 * scale, 110 * scale), Image.LANCZOS)
 
 
+def help_icon(on):
+    """SETUP's routing help switch: a "?" in a circle, amber outline (off) or filled (on). 44 x 44, drawn at 8x."""
+    S8, N = 8, 44
+    img = Image.new("RGBA", (N * S8, N * S8), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    r = (N // 2 - 3) * S8
+    c = N * S8 // 2
+    if on:
+        d.ellipse([c - r, c - r, c + r, c + r], fill=AMBER + (255,))
+    else:
+        d.ellipse([c - r, c - r, c + r, c + r], outline=AMBER + (255,), width=3 * S8)
+    f = ImageFont.truetype(FONT, 30 * S8)
+    d.text((c, c + S8), "?", font=f, fill=(BG if on else AMBER) + (255,), anchor="mm")
+    return img.resize((N, N), Image.LANCZOS)
+
+
 def main():
     os.makedirs(os.path.join(VST, "images"), exist_ok=True)
     os.makedirs(os.path.join(VST, "art"), exist_ok=True)
     strip([roll_frame(i) for i in range(FRAMES)], os.path.join(VST, "images", "roll.png"))
     strip([head_frame(0), head_frame(1)], os.path.join(VST, "images", "head.png"))
+    help_icon(0).save(os.path.join(VST, "images", "help_off.png"))
+    help_icon(1).save(os.path.join(VST, "images", "help_on.png"))
     for sc in (1, 2):
         tile(sc).save(os.path.join(VST, "art", "melodist_tile_%dx%d.png" % (270 * sc, 110 * sc)))
     print("images written")
