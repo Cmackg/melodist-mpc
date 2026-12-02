@@ -628,7 +628,7 @@ static void test_start_stop(void) {
     E->get_param(s, "help_2", b, sizeof b);
     CHECK(strstr(b, "MELODIST MIDI OUT") && strstr(b, "ANY"), "SETUP's routing help: '%s'", b);
     E->get_param(s, "sent", b, sizeof b);
-    CHECK(strstr(b, "SENT: MELODY") != NULL, "SETUP: '%s'", b);
+    CHECK(strstr(b, "SENT  MELODY") != NULL, "SETUP: '%s'", b);
     seti(s, "mute", 1);
     E->get_param(s, "output", b, sizeof b); CHECK(strstr(b, "MUTED") != NULL, "muted: PLAY says '%s'", b);
     E->destroy(s);
@@ -730,6 +730,51 @@ static void test_loop_timing(void) {
               off, bad, seen, b1, b2, b3, b4);
         E->destroy(s);
     }
+}
+
+/* every text the screen shows fits the 47 characters MPC is given (vst.json PARAM_TEXT_MAX 48): longer is cut
+ * (1.2.5's routing help was cut at 23, the wrapper's default) */
+static void check_texts(void *s, const char *when, int *worst, char *worst_key, char *worst_text) {
+    static const char *const KEYS[] = {"now", "output", "status", "roll_title", "pad_in", "sent", "help_1", "help_2",
+        "help_3", "help_4", "set_name", "run_name", "loop_len_name", "prog_len_name", "pad_base_name", "edit_name",
+        "edit_root_name", "edit_qual_name", "version", NULL};
+    char b[256], k[32];
+    (void)when;
+    for (int i = 0; KEYS[i]; i++) {
+        E->get_param(s, KEYS[i], b, sizeof b);
+        if ((int)strlen(b) > *worst) { *worst = (int)strlen(b); strcpy(worst_key, KEYS[i]); snprintf(worst_text, 128, "%.100s", b); }
+    }
+    for (int i = 1; i <= 8; i++) {
+        const char *pre[] = {"chord_", "lane_", "prog_name_"};
+        for (int p = 0; p < 3; p++) {
+            snprintf(k, sizeof k, "%s%d", pre[p], i); E->get_param(s, k, b, sizeof b);
+            if ((int)strlen(b) > *worst) { *worst = (int)strlen(b); strcpy(worst_key, k); snprintf(worst_text, 128, "%.100s", b); }
+        }
+    }
+    for (int i = 1; i <= 4; i++) { snprintf(k, sizeof k, "phr_%d", i); E->get_param(s, k, b, sizeof b);
+        if ((int)strlen(b) > *worst) { *worst = (int)strlen(b); strcpy(worst_key, k); snprintf(worst_text, 128, "%.100s", b); } }
+}
+static void test_text_lengths(void) {
+    void *s = E->create(NULL);
+    int worst = 0; char wk[32] = "", wt[128] = "";
+    check_texts(s, "new", &worst, wk, wt);
+    set(s, "state", "source=2;cust_qual_1=40;cust_qual_2=41;cust_qual_3=42;cust_root_1=1;edit=2;seed_a=999999;var_a=999;");
+    seti(s, "chord_out", 1); seti(s, "channel", 16); seti(s, "chord_ch", 16);
+    for (int i = 0; i < 6; i++) { note(s, 100 + i, 1); note(s, 100 + i, 0); }   /* no pads: the longest IN line */
+    uint8_t cc[3] = {0xb0, 121, 0}; E->midi(s, cc, 3);
+    check_texts(s, "custom", &worst, wk, wt);
+    pad(s, 0, 1); pad(s, 0, 0); idle(s, 400);
+    long k = melodist_k(s); while (k % 16 < 13) { idle(s, 1); k = melodist_k(s); }
+    pad(s, 2, 1); pad(s, 2, 0);   /* NEXT: */
+    check_texts(s, "pending", &worst, wk, wt);
+    seti(s, "mute", 1); check_texts(s, "muted", &worst, wk, wt);
+    set(s, "learn", "1"); idle(s, 1); for (int i = 0; i < 15; i++) note(s, 60 + i, 1);
+    check_texts(s, "learning", &worst, wk, wt);
+    set(s, "learn", "1"); idle(s, 1);
+    seti(s, "prog", 1); seti(s, "prog_len", 8); idle(s, 50); check_texts(s, "prog", &worst, wk, wt);
+    set(s, "lane_2", "1"); check_texts(s, "held", &worst, wk, wt);
+    CHECK(worst <= 47, "every screen text fits 47 characters (longest %d: %s '%s')", worst, wk, wt);
+    E->destroy(s);
 }
 
 static void test_free_and_pads(void) {
@@ -887,6 +932,7 @@ int main(void) {
     test_loop();
     test_loop_default();
     test_loop_timing();
+    test_text_lengths();
     test_start_stop();
     test_lane();
     test_roll_edit();

@@ -26,7 +26,7 @@
 #include <string.h>
 
 #define SR 44100
-#define MEL_VERSION "1.2.5"
+#define MEL_VERSION "1.2.6"
 #define MAX_STEPS 128           /* 8 bars of 16ths */
 #define LATE_MS 400             /* our own notes coming back into this track, at most this late */
 #define ROLL_N 16               /* the phrase roll: one bar, a meter a 16th */
@@ -1092,8 +1092,12 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
         if (s->learning >= 0) return snprintf(buf, len, "LEARN: TAP PAD %d (LEARN AGAIN TO END)", s->learning + 1) + 1;
         if (!s->hist_n) return snprintf(buf, len, "TAP A PAD: ITS NOTE SHOWS HERE") + 1;
         if (s->hist_n) {   /* "IN: 24>P1  26>P2  CC123  STOP", newest last */
+            /* the newest that fit the 47 characters MPC is given (PARAM_TEXT_MAX 48) */
+            int from = s->hist_n, used = 3;
+            while (from > 0 && s->hist_n - from < 6 && used + 2 + (int)strlen(s->hist[(from - 1) % 6]) <= 47)
+                used += 2 + (int)strlen(s->hist[--from % 6]);
             int n = snprintf(buf, len, "IN:");
-            for (int i = s->hist_n > 6 ? s->hist_n - 6 : 0; i < s->hist_n && n < len; i++) n += snprintf(buf + n, len - n, "  %s", s->hist[i % 6]);
+            for (int i = from; i < s->hist_n && n < len; i++) n += snprintf(buf + n, len - n, "  %s", s->hist[i % 6]);
             return n + 1;
         }
         char nm[24];
@@ -1120,20 +1124,20 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
     }
     if ((k = indexed(key, "help_", 4)) >= 0) {   /* SETUP's routing help (ROUTING HELP on) */
         static const char *const HELP[4] = {
-            "ROUTE BY PORT: TRACKS IGNORE A PLUGIN PORT'S CHANNEL.",
-            "MELODY TRACK: PORT MELODIST MIDI OUT, CHANNEL ANY.",
-            "CHORD TRACK: PORT MELODIST CHORD OUT, CHANNEL ANY.",
-            "PREFERENCES > MIDI: TRACK ON FOR BOTH. NOT ALL PORTS."};
+            "ROUTE BY PORT: A TRACK'S CHANNEL DOESN'T FILTER",
+            "MELODY TRACK: MELODIST MIDI OUT, CHANNEL ANY",
+            "CHORD TRACK: MELODIST CHORD OUT, CHANNEL ANY",
+            "PREFS > MIDI: TRACK ON FOR BOTH, NOT ALL PORTS"};
         return snprintf(buf, len, "%s", HELP[k]) + 1;
     }
     if (!strcmp(key, "loop_len_name")) return snprintf(buf, len, "%d BAR%s", s->p[P_LOOP_LEN], s->p[P_LOOP_LEN] > 1 ? "S" : "") + 1;
     if (!strcmp(key, "run_name")) return snprintf(buf, len, "%s", s->running ? "STOP" : "START") + 1;
     if (!strcmp(key, "sent")) {   /* what Melodist has sent, per port and channel (SETUP) */
         if (s->p[P_CHORD_OUT])
-            return snprintf(buf, len, "SENT: MELODY %ld ON MIDI OUT CH %d%s   CHORDS %ld ON CHORD OUT CH %d", s->sent_mel,
-                            s->p[P_CHANNEL], s->p[P_MUTE] ? " (MUTED)" : "", s->sent_chord, s->p[P_CHORD_CH]) + 1;
-        return snprintf(buf, len, "SENT: MELODY %ld ON MIDI OUT CH %d%s   (CHORD OUT OFF)", s->sent_mel, s->p[P_CHANNEL],
-                        s->p[P_MUTE] ? " (MUTED)" : "") + 1;
+            return snprintf(buf, len, "SENT  MELODY %ld CH %d%s  CHORDS %ld CH %d", s->sent_mel % 100000,
+                            s->p[P_CHANNEL], s->p[P_MUTE] ? " MUTED" : "", s->sent_chord % 100000, s->p[P_CHORD_CH]) + 1;
+        return snprintf(buf, len, "SENT  MELODY %ld CH %d%s  (NO CHORD OUT)", s->sent_mel % 100000, s->p[P_CHANNEL],
+                        s->p[P_MUTE] ? " MUTED" : "") + 1;
     }
     if (!strcmp(key, "roll_title")) {
         int bars = s->ph.n / 16, shown = s->view >= 0 ? s->view : s->roll_bar;
