@@ -18,8 +18,9 @@ the same melody follows the new chord. Or set a progression of up to 8 bars and 
   Perform scale, a custom note map), SETUP → **LEARN**, then tap pads 1 to 16 in order; the map is saved with the
   project. SETUP's IN line lists what came in last: each pad's note and the pad it counts as ("24>P1"),
   controllers ("CC123") and the transport (PLAY, STOP, LOC).
-- **Stopping:** pad 16, the screen's STOP, or with the sequencer stopped, MPC's STOP button (it moves the playhead)
-  or All Notes Off.
+- **Stopping:** pad 16, the screen's STOP, or the lit chord's pad (or tile) again. With the sequencer playing, MPC's
+  STOP stops it too; with the sequencer stopped, MPC's STOP button sends a plugin nothing (seen on a Live III), so
+  use one of those. (With PROGRESSION on and the sequencer stopped, any chord pad starts or stops it.)
 - **CHORD HOLD:** LATCH (the melody plays on after the pad is let go; STOP or the lit tile ends it) or HELD (only
   while a chord pad is down).
 - **PROGRESSION** (PROG page): Melodist plays a chord progression by itself, one chord a bar for up to 8 bars (each

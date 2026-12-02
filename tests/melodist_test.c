@@ -487,6 +487,14 @@ static void test_free_and_pads(void) {
     CHECK(n6 > 10, "the free clock keeps playing (%d notes in 6 s)", n6);
     pad(s, 0, 0); idle(s, 200);
     CHECK(ons(0) > n6, "LATCH: it plays on after the pad is let go");
+    pad(s, 0, 1); pad(s, 0, 0); idle(s, 50);
+    { int n1 = ons(0); idle(s, 500);
+      CHECK(ons(0) == n1 && balanced(0, NULL), "stopped: the lit chord's pad again stops it"); }
+    pad(s, 0, 1); pad(s, 0, 0); idle(s, 200);
+    CHECK(geti(s, "chord_1_on") == 1, "and once more starts it again");
+    pad(s, 1, 1); pad(s, 1, 0); idle(s, 2);
+    CHECK(geti(s, "chord_2_on") == 1, "another chord's pad changes the chord, keeps playing");
+    pad(s, 0, 1); pad(s, 0, 0); idle(s, 2);
     pad(s, 15, 1); pad(s, 15, 0); idle(s, 50);
     int n_stop = ons(0);
     idle(s, 500);

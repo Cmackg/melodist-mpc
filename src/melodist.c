@@ -26,7 +26,7 @@
 #include <string.h>
 
 #define SR 44100
-#define MEL_VERSION "1.1.3"
+#define MEL_VERSION "1.1.4"
 #define MAX_STEPS 128           /* 8 bars of 16ths */
 #define LATE_MS 400             /* our own notes coming back into this track, at most this late */
 #define ROLL_N 16               /* the phrase roll: one bar, a meter a 16th */
@@ -693,7 +693,14 @@ static void midi(void *inst, const uint8_t *msg, int len) {
     }
     if (d < 0) return;
     if (d < NUM_SLOTS) {
-        if (on) { s->held_pads |= 1u << d; pick_chord(s, d); }
+        if (on) {
+            s->held_pads |= 1u << d;
+            /* sequencer stopped, LATCH: the lit chord's pad again stops it (MPC's STOP button sends a plugin nothing
+             * while stopped: seen on a Live III, 2026-12-02). Playing, a repeat keeps the chord, as recorded pads do. */
+            if (!s->playing && s->free_clock && s->running && s->p[P_HOLD] == HOLD_LATCH &&
+                (s->p[P_PROG] ? 1 : d == s->slot)) { release_chord(s); return; }
+            pick_chord(s, d);
+        }
         else {
             s->held_pads &= ~(1u << d);
             if (s->p[P_HOLD] == HOLD_HELD) {
