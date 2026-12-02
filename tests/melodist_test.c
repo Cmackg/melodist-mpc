@@ -476,6 +476,87 @@ static void test_sets(void) {
     E->destroy(o); E->destroy(s);
 }
 
+/* BARS: the chord each phrase bar played against (pad 1, pad 2 in bar 2, STOP in bar 3, pad 4 in bar 4: as on a
+ * Live III, 2026-12-02), the playing bar lit; a tap holds the roll on a bar */
+static void test_lane(void) {
+    void *s = E->create(NULL);
+    seti(s, "length", 2);   /* 4 bars */
+    double bpm = 120, blk_b = 128 * bpm / 60 / 44100, t = 0;
+    int lit_ok = 1;
+    for (int b = 0; t < 32; b++) {   /* two times round, playing */
+        /* the pads recorded in a 4-bar sequence, played back each time round: each at the block its bar starts in */
+        int bar_now = (int)floor((t + blk_b) / 4.0), bar_was = (int)floor(t / 4.0);
+        if (b == 0 || bar_now != bar_was) {
+            int bb = (b == 0 ? 0 : bar_now) % 4;
+            static const int PADS[4] = {0, 1, 15, 3};   /* pad 1, pad 2, pad 16 (STOP: a bar of rest), pad 4 */
+            pad(s, PADS[bb], 1); pad(s, PADS[bb], 0);
+        }
+        E->song_pos(s, t, bpm, 1, 128); E->render(s, blk, 128);
+        double in_bar = fmod(t, 4.0);
+        if (t >= 16 && t < 32 && in_bar > 0.3 && in_bar < 3.7) {
+            char k[24]; snprintf(k, sizeof k, "lane_%d_on", (int)(t / 4) % 4 + 1);
+            if (geti(s, k) != 1) lit_ok = 0;
+        }
+        t += blk_b;
+    }
+    char b1[32], b2[32], b3[32], b4[32], b5[32];
+    E->get_param(s, "lane_1", b1, sizeof b1); E->get_param(s, "lane_2", b2, sizeof b2);
+    E->get_param(s, "lane_3", b3, sizeof b3); E->get_param(s, "lane_4", b4, sizeof b4); E->get_param(s, "lane_5", b5, sizeof b5);
+    CHECK(!strcmp(b1, "Cmaj7") && !strcmp(b2, "Dm7") && !strcmp(b3, "REST") && !strcmp(b4, "Fmaj7") && !strcmp(b5, " "), "BARS: '%s' '%s' '%s' '%s' '%s'", b1, b2, b3, b4, b5);
+    CHECK(lit_ok, "BARS: the bar playing is lit");
+    /* a tap on bar 3 holds the roll there */
+    set(s, "lane_3", "1");
+    char b[96]; E->get_param(s, "roll_title", b, sizeof b);
+    CHECK(strstr(b, "BAR 3 OF 4 HELD") != NULL, "'%s'", b);
+    set(s, "lane_3", "1"); E->get_param(s, "roll_title", b, sizeof b);
+    CHECK(strstr(b, "HELD") == NULL, "tapped again: follows ('%s')", b);
+    E->destroy(s);
+}
+
+/* the roll, edited by touch: a column's height is that 16th's note; the bottom is a rest; an empty column gets a
+ * note; the edit plays, is saved, and BACK / GENERATE clear it */
+static void test_roll_edit(void) {
+    void *s = E->create(NULL);
+    set(s, "state", "seed_a=12;");
+    set(s, "lane_1", "1");   /* hold bar 1 */
+    phrase_t before = *melodist_phrase(s);
+    int empty = -1, note_at = -1;
+    for (int i = 0; i < 16; i++) { if (before.len[i] && note_at < 0) note_at = i; if (!before.len[i] && empty < 0) empty = i; }
+    char k[24];
+    snprintf(k, sizeof k, "roll_%d", note_at + 1); set(s, k, "48");   /* to the top */
+    const phrase_t *ph = melodist_phrase(s);
+    CHECK(ph->pos[note_at] == 5 && ph->ct[note_at] == 0 && geti(s, k) == 24, "dragged to the top: place %d (want 5, RANGE 1.5 OCT), shown at %d", ph->pos[note_at], geti(s, k));
+    snprintf(k, sizeof k, "roll_%d", empty + 1); set(s, k, "24");
+    CHECK(ph->len[empty] > 0, "an empty column touched: a note there");
+    int prev = -1; for (int j = empty - 1; j >= 0; j--) if (ph->len[j]) { prev = j; break; }
+    CHECK(prev < 0 || prev + ph->len[prev] == empty, "the note before it now ends there");
+    snprintf(k, sizeof k, "roll_%d", note_at + 1); set(s, k, "0");
+    CHECK(ph->len[note_at] == 0, "dragged to the bottom: a rest");
+    { char kk[32]; int got = 0; while (mpc_engine_changed(s, kk, sizeof kk)) got += !strncmp(kk, "roll_", 5);
+      CHECK(got >= 2, "touched columns are put back on the host's side (%d)", got); }
+    /* it plays: the added note sounds at its 16th, at the pitch its place gives */
+    ev_n = 0;
+    pad(s, 0, 1);
+    idle(s, (int)(0.125 * (empty + 0.5) * 44100 / 128) + 2);
+    CHECK(ons(0) >= 1, "the edited phrase plays");
+    set(s, "stop", "1"); idle(s, 1);
+    /* saved with the project */
+    static char st[8192];
+    E->get_param(s, "state", st, sizeof st);
+    void *s2 = E->create(NULL);
+    set(s2, "state", st);
+    CHECK(!memcmp(melodist_phrase(s), melodist_phrase(s2), sizeof(phrase_t)) && strstr(st, "ed_a="), "edits saved and loaded");
+    /* BACK undoes the edits (and only them) */
+    set(s2, "back", "1"); idle(s2, 1);
+    CHECK(!memcmp(&before, melodist_phrase(s2), sizeof before), "BACK: the phrase as generated again");
+    /* GENERATE: a new phrase, no edits carried over */
+    snprintf(k, sizeof k, "roll_%d", empty + 1); set(s, k, "30");
+    set(s, "generate", "1"); idle(s, 1);
+    E->get_param(s, "state", st, sizeof st);
+    CHECK(!strstr(st, ";ed_a="), "GENERATE drops the edits");
+    E->destroy(s); E->destroy(s2);
+}
+
 static void test_free_and_pads(void) {
     void *s = E->create(NULL);
     ev_n = 0;
@@ -626,6 +707,8 @@ int main(void) {
     test_timing();
     test_progression();
     test_learn();
+    test_lane();
+    test_roll_edit();
     test_sets();
     test_stop_button();
     test_free_and_pads();

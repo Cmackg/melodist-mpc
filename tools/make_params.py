@@ -80,6 +80,8 @@ P = [
     trigger("learn", "Learn Pads"), readout("pad_in", "Pad In"),
     # (1.1.3) CHORDS FROM = SET: Chordsmith's chord sets
     num("set", "Chord Set", 0, 255, 0), *stepper("set", "Chord Set"), readout("set_name", "Chord Set Name"),
+    # (1.2.0) BARS: the chord each phrase bar played against (tap: the roll holds that bar); the roll's title
+    *[tile("lane_%d" % i, "Bar %d" % i) for i in range(1, 9)], readout("roll_title", "Roll Title"),
 ]
 for p in P:
     if p.get("display") == "int" and "unit" not in p and p["key"].startswith(("roll_", "head_")): p.pop("display")

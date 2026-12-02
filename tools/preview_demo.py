@@ -26,7 +26,7 @@ FONT = os.path.join(MV, "tools", "html_art", "fonts", "TitilliumWeb-SemiBold.ttf
 DY = 86                      # layout y = skin y + 86
 AMBER, CORAL, INK, TILE_ON = (0xff, 0xb8, 0x3d), (0xff, 0x5f, 0x6d), (0xf4, 0xf1, 0xea), (0x6b, 0x4a, 0x16)
 
-vals = dict(l.split("=", 1) for l in subprocess.run([DUMP, STATE, "700"], capture_output=True, text=True,
+vals = dict(l.split("=", 1) for l in subprocess.run([DUMP, STATE, os.environ.get("DEMO_BLOCKS", "700")], capture_output=True, text=True,
                                                      check=True).stdout.splitlines())
 tmp = tempfile.mkdtemp()
 studio.preview(os.path.join(VST, "build", "skin", "Cmackg - VST - Melodist", "Plugin Skins"), os.path.join(tmp, "p_%d.png"))

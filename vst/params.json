@@ -1141,6 +1141,52 @@
       "name": "Chord Set Name",
       "display": "string",
       "type": "readout"
+    },
+    {
+      "key": "lane_1",
+      "name": "Bar 1",
+      "display": "string"
+    },
+    {
+      "key": "lane_2",
+      "name": "Bar 2",
+      "display": "string"
+    },
+    {
+      "key": "lane_3",
+      "name": "Bar 3",
+      "display": "string"
+    },
+    {
+      "key": "lane_4",
+      "name": "Bar 4",
+      "display": "string"
+    },
+    {
+      "key": "lane_5",
+      "name": "Bar 5",
+      "display": "string"
+    },
+    {
+      "key": "lane_6",
+      "name": "Bar 6",
+      "display": "string"
+    },
+    {
+      "key": "lane_7",
+      "name": "Bar 7",
+      "display": "string"
+    },
+    {
+      "key": "lane_8",
+      "name": "Bar 8",
+      "display": "string"
+    },
+    {
+      "key": "roll_title",
+      "name": "Roll Title",
+      "display": "string",
+      "type": "readout"
     }
   ]
 }

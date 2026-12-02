@@ -25,7 +25,7 @@ AMBER_DIM = (0x8a, 0x63, 0x24)
 CORAL = (0xff, 0x5f, 0x6d)
 INK = (0xf4, 0xf1, 0xea)
 
-W, H, FRAMES, TOP = 42, 200, 49, 24
+W, H, FRAMES, TOP = 42, 176, 49, 24
 NOTE_H = 12
 
 

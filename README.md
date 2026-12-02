@@ -12,8 +12,12 @@ the same melody follows the new chord. Or set a progression of up to 8 bars and 
 - **Pads 9-12: phrases A-D.** Four melodies to switch between. **13: GENERATE** a new one in the current slot,
   **14: VARY** it (a few notes change), **15: MUTE**, **16: STOP**. On screen: the same, plus **BACK**, which brings
   back the phrase before the last GENERATE.
-- **The roll** shows the bar playing: a column a 16th, a note's height its place in the range, held notes dimmed,
-  the playhead under it.
+- **BARS** shows the phrase's bars (MELODY → LENGTH, 1-8) with the chord each one played against last time round,
+  the bar playing lit. Tap a bar to hold the roll on it, tap it again to follow playback.
+- **The roll** shows one bar: a column a 16th (beats 1-4 under it), a note's height its place in the range, held
+  notes dimmed, the playhead under it. **Drag a column to edit its note**: up or down for its pitch, to the bottom for
+  a rest, on an empty column for a new note (edited notes play exactly where you put them, not snapped to the chord).
+  Edits are saved with the project; BACK undoes them, GENERATE starts afresh.
 - **Any pad layout:** Melodist expects chromatic pads from 36 (C1, SETUP's PAD 1 NOTE). For anything else (a Pad
   Perform scale, a custom note map), SETUP → **LEARN**, then tap pads 1 to 16 in order; the map is saved with the
   project. SETUP's IN line lists what came in last: each pad's note and the pad it counts as ("24>P1"),

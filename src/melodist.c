@@ -26,7 +26,7 @@
 #include <string.h>
 
 #define SR 44100
-#define MEL_VERSION "1.1.4"
+#define MEL_VERSION "1.2.0"
 #define MAX_STEPS 128           /* 8 bars of 16ths */
 #define LATE_MS 400             /* our own notes coming back into this track, at most this late */
 #define ROLL_N 16               /* the phrase roll: one bar, a meter a 16th */
@@ -130,6 +130,11 @@ typedef struct {
     char hist[6][12];               /* what came in last, for SETUP: "24>P1" a pad, "CC123" a controller, PLAY/STOP/LOC */
     int hist_n;
     double idle_ppq;                /* the host's position while stopped: a move is STOP (or a locate) */
+    /* the roll, edited by touch: per phrase A-D and 16th, 0 as generated, 1 a rest, 64 + p a note at ladder place p */
+    signed char edit[4][MAX_STEPS];
+    int view;                       /* the phrase bar the roll holds (a BARS tap or a touch), -1 follows playback */
+    unsigned roll_touched;          /* roll columns the host moved with a touch: reported back (put back) */
+    int lane[8];                    /* the chord heard in each phrase bar last time round: -2 not yet, -1 rest, a slot */
 } inst_t;
 
 enum { TAP_GENERATE, TAP_VARY, TAP_BACK, TAP_STOP, TAP_PANIC, TAP_PHRASE0, TAP_CHORD0 = TAP_PHRASE0 + 4, TAP_LEARN = 30 };
@@ -277,20 +282,40 @@ static void gen_phrase(const inst_t *s, phrase_t *ph) {
         }
         if (!memchr(on, 1, (size_t)n)) { on[0] = 1; pos[0] = 0; }
     }
-    /* lengths, chord tones, accents */
+    /* chord tones and accents, drawn for the generated notes in order (so an edit elsewhere changes none of them) */
+    unsigned char ctv[MAX_STEPS] = {0}, velv[MAX_STEPS] = {0};
     int first = -1, last = -1;
     for (int i = 0; i < n; i++) if (on[i]) { if (first < 0) first = i; last = i; }
     for (int i = 0; i < n; i++) {
         if (!on[i]) continue;
+        float w = weight(i);
+        ctv[i] = i == last ? 2 : (w >= 0.7f || runi(&r) < ct) ? 1 : 0;
+        float vel = s->p[P_VELOCITY] * (1.0f - acc * 0.45f * (1.0f - w)) + (runi(&r) - 0.5f) * 14.0f * acc;
+        velv[i] = (unsigned char)clampi((int)lrintf(vel), 1, 127);
+    }
+    /* the roll's edits: a rest, or a note at a place on the ladder, played exactly there (no chord-tone snap) */
+    for (int i = 0; i < n; i++) {
+        int e = s->edit[a][i];
+        if (e == 1) on[i] = 0;
+        else if (e >= 2) {
+            if (!on[i]) velv[i] = (unsigned char)clampi((int)lrintf(s->p[P_VELOCITY] * (1.0f - acc * 0.45f * (1.0f - weight(i)))), 1, 127);
+            on[i] = 1;
+            pos[i] = (signed char)(e - 64);
+            ctv[i] = 0;
+        }
+    }
+    /* lengths: each note to the next; the last runs to the phrase's first (it loops) */
+    first = -1;
+    for (int i = 0; i < n; i++) if (on[i]) { first = i; break; }
+    for (int i = 0; i < n; i++) {
+        if (!on[i]) continue;
         int j = i + 1;
         while (j < n && !on[j]) j++;
-        int len = j < n ? j - i : n - i + first;   /* the last note runs to the phrase's first (it loops) */
+        int len = j < n ? j - i : n - i + first;
         ph->len[i] = (unsigned char)clampi(len, 1, 16);
         ph->pos[i] = pos[i];
-        float w = weight(i);
-        ph->ct[i] = i == last ? 2 : (w >= 0.7f || runi(&r) < ct) ? 1 : 0;
-        float vel = s->p[P_VELOCITY] * (1.0f - acc * 0.45f * (1.0f - w)) + (runi(&r) - 0.5f) * 14.0f * acc;
-        ph->vel[i] = (unsigned char)clampi((int)lrintf(vel), 1, 127);
+        ph->ct[i] = ctv[i];
+        ph->vel[i] = velv[i];
     }
 }
 
@@ -417,11 +442,11 @@ static void update_roll(inst_t *s, int bar) {
     /* a note held over the bar line: find what sounds at the bar's start */
     int left = 0;
     for (int j = 16 * bar - 1, back = 1; j >= 0 && back <= 16; j--, back++)
-        if (s->ph.len[j]) { if (s->ph.len[j] > back) { left = s->ph.len[j] - back; h = 1 + (s->ph.pos[j] + half) * (ROLL_TOP - 1) / (2 * half); } break; }
+        if (s->ph.len[j]) { if (s->ph.len[j] > back) { left = s->ph.len[j] - back; h = clampi(1 + (s->ph.pos[j] + half) * (ROLL_TOP - 1) / (2 * half), 1, ROLL_TOP); } break; }
     for (int i = 0; i < ROLL_N; i++) {
         int k = 16 * bar + i;
         if (s->ph.len[k]) {
-            h = 1 + (s->ph.pos[k] + half) * (ROLL_TOP - 1) / (2 * half);
+            h = clampi(1 + (s->ph.pos[k] + half) * (ROLL_TOP - 1) / (2 * half), 1, ROLL_TOP);
             roll[i] = h;
             left = (int)(s->ph.len[k] * (s->p[P_GATE] / 100.0f) + 0.5f) - 1;
         } else if (left > 0) { roll[i] = ROLL_TOP + h; left--; }
@@ -442,7 +467,8 @@ static void set_head(inst_t *s, int head) {
 static void regen(inst_t *s) {
     gen_phrase(s, &s->ph);
     s->dirty = 0;
-    update_roll(s, s->roll_bar);
+    if (s->view >= s->ph.n / 16) s->view = -1;
+    update_roll(s, s->view >= 0 ? s->view : s->roll_bar);
 }
 
 static double step_time(const inst_t *s, long k) {
@@ -463,7 +489,7 @@ static int prog_slot(const inst_t *s, long k, int *bar) {
 
 static void play_step(inst_t *s, long k) {
     if (s->dirty) regen(s);
-    if (s->p[P_PROG]) {
+    if (s->p[P_PROG] && s->running) {
         int slot = prog_slot(s, k, &s->prog_bar);
         if (slot != s->slot) {
             s->slot = slot;
@@ -474,9 +500,14 @@ static void play_step(inst_t *s, long k) {
     }
     int n = s->ph.n, i = (int)(((k - s->k_base) % n + n) % n);
     s->step = i;
-    update_roll(s, i / 16);
+    if (i % 16 < 4 && i / 16 < 8) {   /* BARS: the chord this bar plays against (a pad pressed late in its first beat too) */
+        int was = s->lane[i / 16];
+        s->lane[i / 16] = s->slot >= 0 && s->running ? s->slot : -1;
+        if (was != s->lane[i / 16]) bump(s);
+    }
+    update_roll(s, s->view >= 0 ? s->view : i / 16);
     set_head(s, i % 16);
-    if (s->slot < 0 || !s->ph.len[i]) return;
+    if (!s->running || s->slot < 0 || !s->ph.len[i]) return;
     mel_stop(s);
     if (s->p[P_MUTE]) return;
     chord_t c;
@@ -498,7 +529,7 @@ static void play_step(inst_t *s, long k) {
 /* send what falls in [start, end) of the beat clock */
 static void span(inst_t *s, double start, double end) {
     if (s->mel_note >= 0 && s->mel_off < end) mel_stop(s);
-    if (!s->running) return;
+    if (!s->running && !s->playing) return;   /* (playing but stopped by STOP: the bars still move, as rests) */
     for (int guard = 0; guard < 64; guard++) {
         double t = step_time(s, s->k_next);
         if (t >= end) break;
@@ -613,7 +644,13 @@ static void new_seed(inst_t *s, int a) {
     s->p[P_PREV + a] = s->p[P_SEED + a];
     s->p[P_SEED + a] = (int)(s->rng % 1000000u);
     s->p[P_VAR + a] = 0;
+    memset(s->edit[a], 0, sizeof s->edit[a]);   /* a new phrase: the old one's edits go */
     s->dirty = 1;
+}
+
+static int has_edits(const inst_t *s, int a) {
+    for (int i = 0; i < MAX_STEPS; i++) if (s->edit[a][i]) return 1;
+    return 0;
 }
 
 static void action(inst_t *s, int act) {
@@ -621,7 +658,8 @@ static void action(inst_t *s, int act) {
     switch (act) {
     case TAP_GENERATE: new_seed(s, a); break;
     case TAP_VARY: s->p[P_VAR + a] = s->p[P_VAR + a] % 999 + 1; s->dirty = 1; break;
-    case TAP_BACK:
+    case TAP_BACK:   /* the roll's edits first, then the phrase before the last GENERATE */
+        if (has_edits(s, a)) { memset(s->edit[a], 0, sizeof s->edit[a]); s->dirty = 1; break; }
         if (s->p[P_PREV + a] >= 0) { int t = s->p[P_SEED + a]; s->p[P_SEED + a] = s->p[P_PREV + a]; s->p[P_PREV + a] = t; s->p[P_VAR + a] = 0; s->dirty = 1; }
         break;
     case TAP_STOP: release_chord(s); break;
@@ -734,6 +772,8 @@ static void *create(const char *dir) {
     s->learning = -1;
     s->last_in = s->last_pad = -1;
     s->idle_ppq = -1;
+    s->view = -1;
+    for (int b = 0; b < 8; b++) s->lane[b] = -2;
     s->bpm = 120;
     s->rng = 0x6d2b79f5u;
     s->lim = 1.0f;
@@ -812,7 +852,7 @@ static void set_param(void *inst, const char *key, const char *val) {
         int was_len = s->p[P_LENGTH];
         s->p[i] = v;
         if (shapes_phrase(i)) { s->dirty = 1; regen(s); }
-        if (i == P_LENGTH && v != was_len) bump(s);
+        if (i == P_LENGTH && v != was_len) { for (int b = 0; b < 8; b++) s->lane[b] = -2; bump(s); }
         if (i == P_MUTE && v) mel_stop(s);
         if (i == P_SET || i == P_CHORD_OUT || i == P_CHORD_CH || i == P_CHORD_OCT || i == P_SOURCE || i == P_KEY || i == P_SCALE || i == P_EXT ||
             (i >= P_CROOT && i < P_CQUAL + NUM_SLOTS)) {
@@ -830,6 +870,21 @@ static void set_param(void *inst, const char *key, const char *val) {
     }
     if ((k = indexed(key, "chord_", NUM_SLOTS)) >= 0) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << (TAP_CHORD0 + k)); if (s->p[P_SOURCE] == SRC_CUSTOM) s->p[P_EDIT] = k; return; }
     if ((k = indexed(key, "phr_", 4)) >= 0) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << (TAP_PHRASE0 + k)); return; }
+    if ((k = indexed(key, "roll_", ROLL_N)) >= 0) {   /* a finger on the roll: that 16th's note goes to its height */
+        int bars = s->ph.n / 16, bar = s->view >= 0 ? s->view : clampi(s->roll_bar, 0, bars - 1);
+        s->view = bar;   /* the roll holds this bar while you edit it (a BARS tap lets it follow again) */
+        int a = clampi(s->p[P_PHRASE], 0, 3), step = 16 * bar + k;
+        int half = range_steps(s->p[P_RANGE]) / 2, h = (int)lrintf((float)atof(val) / 2.0f);   /* 0..48 -> 0..24 */
+        int code = h <= 0 ? 1 : 64 + clampi((int)lrintf((h - 1) * 2.0f * half / (ROLL_TOP - 1)) - half, -half, half);
+        if (s->edit[a][step] != code) { s->edit[a][step] = (signed char)code; regen(s); }
+        s->roll_touched |= 1u << k;   /* the host's copy of the column follows the finger: put it back */
+        bump(s);
+        return;
+    }
+    if ((k = indexed(key, "lane_", 8)) >= 0) {   /* a BARS tap: the roll shows that bar and holds it; again: follows */
+        if (atof(val) > 0.5 && k < s->ph.n / 16) { s->view = s->view == k ? -1 : k; update_roll(s, s->view >= 0 ? s->view : s->roll_bar); bump(s); }
+        return;
+    }
     if (!strcmp(key, "generate")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_GENERATE); return; }
     if (!strcmp(key, "vary")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_VARY); return; }
     if (!strcmp(key, "back")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_BACK); return; }
@@ -843,16 +898,22 @@ static void set_param(void *inst, const char *key, const char *val) {
 }
 
 static void load_state(inst_t *s, const char *st) {
-    static char buf[4096];
+    static char buf[8192];
     char *save = NULL;
     snprintf(buf, sizeof buf, "%s", st);
     int old = strstr(st, "source=") && !strstr(st, ";set=") && strncmp(st, "set=", 4);   /* saved before SET existed */
+    if (strstr(st, "seed_a=")) memset(s->edit, 0, sizeof s->edit);   /* a whole state (a project): its edits, or none */
     for (char *kv = strtok_r(buf, ";", &save); kv; kv = strtok_r(NULL, ";", &save)) {
         char *eq = strchr(kv, '=');
         if (!eq) continue;
         *eq = 0;
         int i = find_param(kv);
         if (i >= 0) s->p[i] = clampi(atoi(eq + 1), PDEF[i].min, PDEF[i].max);
+        else if (!strncmp(kv, "ed_", 3) && kv[3] >= 'a' && kv[3] <= 'd' && !kv[4]) {   /* "ed_b=....-..F.": the roll's edits */
+            const char *e = eq + 1;
+            for (int q = 0; q < MAX_STEPS && e[q]; q++)
+                s->edit[kv[3] - 'a'][q] = (signed char)(e[q] == '-' ? 1 : e[q] >= 'A' && e[q] <= 'A' + 28 ? 64 + e[q] - 'A' - 14 : 0);
+        }
     }
     if (old && s->p[P_SOURCE] == 1) s->p[P_SOURCE] = SRC_CUSTOM;   /* 1 was CUSTOM then */
     regen(s);
@@ -875,6 +936,7 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
             memcpy(tmp, key, kl - 3); tmp[kl - 3] = 0;
             if ((k = indexed(tmp, "chord_", NUM_SLOTS)) >= 0) return snprintf(buf, len, "%d", s->slot == k) + 1;
             if ((k = indexed(tmp, "phr_", 4)) >= 0) return snprintf(buf, len, "%d", s->p[P_PHRASE] == k) + 1;
+            if ((k = indexed(tmp, "lane_", 8)) >= 0) return snprintf(buf, len, "%d", (s->running || s->playing) && s->step >= 0 && s->step / 16 == k) + 1;
         }
     }
     if ((k = indexed(key, "chord_", NUM_SLOTS)) >= 0) {
@@ -921,6 +983,19 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
         if (k >= s->p[P_PROG_LEN]) return snprintf(buf, len, "(%s%s)", num, nm) + 1;   /* past LENGTH: not played */
         return snprintf(buf, len, "%s%s", num, nm) + 1;
     }
+    if ((k = indexed(key, "lane_", 8)) >= 0) {   /* "Dm7": the chord bar k played against last time round ("2": not yet) */
+        if (k >= s->ph.n / 16) return snprintf(buf, len, " ") + 1;
+        if (s->lane[k] == -2) return snprintf(buf, len, "%d", k + 1) + 1;
+        if (s->lane[k] < 0) return snprintf(buf, len, "REST") + 1;
+        chord_t c; char nm[32];
+        slot_chord(s, s->lane[k], &c); chord_name(&c, flats(s), nm, sizeof nm);
+        return snprintf(buf, len, "%s", nm) + 1;
+    }
+    if (!strcmp(key, "roll_title")) {
+        int bars = s->ph.n / 16, shown = s->view >= 0 ? s->view : s->roll_bar;
+        if (s->view >= 0) return snprintf(buf, len, "BAR %d OF %d HELD: TAP IT ABOVE TO FOLLOW", shown + 1, bars) + 1;
+        return snprintf(buf, len, "BAR %d OF %d   DRAG A NOTE TO EDIT", shown + 1, bars) + 1;
+    }
     if (!strcmp(key, "set_name")) return snprintf(buf, len, "%s", CHORD_SETS[clampi(s->p[P_SET], 0, NUM_CHORD_SETS - 1)].name) + 1;
     if (!strcmp(key, "prog_len_name")) return snprintf(buf, len, "%d BAR%s", s->p[P_PROG_LEN], s->p[P_PROG_LEN] > 1 ? "S" : "") + 1;
     if (!strcmp(key, "now")) {   /* "Am7  >  PHRASE B  >  BAR 2/4" */
@@ -953,6 +1028,16 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
     if (!strcmp(key, "state")) {
         int n = 0;
         for (int q = 0; q < NUM_P && n < len; q++) n += snprintf(buf + n, len - n, "%s=%d;", PDEF[q].key, s->p[q]);
+        for (int a = 0; a < 4 && n < len; a++) {   /* the roll's edits: '.' as generated, '-' a rest, 'A'+14+p a note at p */
+            if (!has_edits(s, a)) continue;
+            n += snprintf(buf + n, len - n, "ed_%c=", 'a' + a);
+            for (int q = 0; q < MAX_STEPS && n < len - 1; q++) {
+                int e = s->edit[a][q];
+                buf[n++] = (char)(e == 0 ? '.' : e == 1 ? '-' : 'A' + clampi(e - 64 + 14, 0, 28));
+            }
+            if (n < len - 1) buf[n++] = ';';
+            buf[n < len ? n : len - 1] = 0;
+        }
         return n < len ? n + 1 : 0;
     }
     return 0;
@@ -968,6 +1053,8 @@ int mpc_engine_changed(void *inst, char *key, int len) {
     if (!s) return 0;
     if (s->changed & 1) { s->changed &= ~1u; snprintf(key, (size_t)len, "mute"); return 1; }
     if (s->changed & 2) { s->changed &= ~2u; snprintf(key, (size_t)len, "phrase"); return 1; }
+    for (int i = 0; i < ROLL_N; i++)
+        if (s->roll_touched & (1u << i)) { s->roll_touched &= ~(1u << i); snprintf(key, (size_t)len, "roll_%d", i + 1); return 1; }
     return 0;
 }
 
