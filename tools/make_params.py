@@ -47,7 +47,7 @@ P = [
     # chords
     enum("key", "Key", ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]),
     enum("scale", "Scale", ["Major", "Minor", "Harm Minor", "Mel Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Locrian"]),
-    enum("source", "Chords From", ["Scale", "Custom"]),
+    enum("source", "Chords From", ["Scale", "Set", "Custom"]),
     enum("extension", "Chord Type", ["Triad", "7th", "9th", "Sus2", "Sus4"], 1),
     num("edit", "Edit Pad", 0, 7, 0), *stepper("edit", "Edit Pad"), readout("edit_name", "Edit Pad Name"),
     num("edit_root", "Root", 0, 11, 0), *stepper("edit_root", "Root"), readout("edit_root_name", "Root Name"),
@@ -78,6 +78,8 @@ P = [
       [num("prog_%d" % i, "Bar %d Chord" % i, 0, 8, d), *stepper("prog_%d" % i, "Bar %d" % i), readout("prog_name_%d" % i, "Bar %d Name" % i)]],
     # (1.1.1) LEARN: tap the pads in order, for any pad layout; what the last pad sent
     trigger("learn", "Learn Pads"), readout("pad_in", "Pad In"),
+    # (1.1.3) CHORDS FROM = SET: Chordsmith's chord sets
+    num("set", "Chord Set", 0, 255, 0), *stepper("set", "Chord Set"), readout("set_name", "Chord Set Name"),
 ]
 for p in P:
     if p.get("display") == "int" and "unit" not in p and p["key"].startswith(("roll_", "head_")): p.pop("display")

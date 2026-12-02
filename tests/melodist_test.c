@@ -6,6 +6,7 @@
 #include "engine.h"
 #include "seq_out.h"
 #include "theory.h"
+extern const int NUM_CHORD_SETS;
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -213,7 +214,7 @@ static void test_pitch(void) {
     CHECK(up == first + 24, "REGISTER +2: %d -> %d", first, up);
     seti(s, "register", 2);
     /* a custom chord off the scale (E major in C): its chord tones still come out */
-    seti(s, "source", 1); set(s, "state", "cust_root_3=4;cust_qual_3=0;seed_a=9;");
+    seti(s, "source", 2); set(s, "state", "cust_root_3=4;cust_qual_3=0;seed_a=9;");
     ev_n = 0; pad(s, 2, 1); idle(s, 800); set(s, "stop", "1"); idle(s, 1);
     const phrase_t *ph = melodist_phrase(s);
     int i = 0, bad = 0, n = 0;
@@ -455,6 +456,26 @@ static void test_stop_button(void) {
     E->destroy(s);
 }
 
+/* CHORDS FROM = SET (Chordsmith's sets), and a project saved before SET existed: its CUSTOM stays CUSTOM */
+static void test_sets(void) {
+    void *s = E->create(NULL);
+    char b[64];
+    seti(s, "source", 1);
+    E->get_param(s, "set_name", b, sizeof b); CHECK(!strcmp(b, "Pop Axis"), "set 0 '%s'", b);
+    E->get_param(s, "chord_2", b, sizeof b); CHECK(!strcmp(b, "2  G"), "Pop Axis pad 2 is V: '%s'", b);
+    seti(s, "set", 3);
+    E->get_param(s, "set_name", b, sizeof b); CHECK(!strcmp(b, "Canon"), "set 3 '%s'", b);
+    ev_n = 0; pad(s, 2, 1); idle(s, 200);
+    CHECK(geti(s, "chord_3_on") == 1 && ons(0) > 0, "a set's chord plays a melody");
+    set(s, "stop", "1"); idle(s, 1);
+    seti(s, "set", 999); CHECK(geti(s, "set") == NUM_CHORD_SETS - 1, "the set stepper stops at the last set (%d)", geti(s, "set"));
+    void *o = E->create(NULL);
+    set(o, "state", "key=0;scale=0;source=1;cust_root_1=2;cust_qual_1=1;");   /* 1.1.2 and before: 1 = CUSTOM */
+    E->get_param(o, "chord_1", b, sizeof b);
+    CHECK(geti(o, "source") == 2 && !strcmp(b, "1  Dm   < EDIT"), "an older project's CUSTOM stays CUSTOM ('%s')", b);
+    E->destroy(o); E->destroy(s);
+}
+
 static void test_free_and_pads(void) {
     void *s = E->create(NULL);
     ev_n = 0;
@@ -597,6 +618,7 @@ int main(void) {
     test_timing();
     test_progression();
     test_learn();
+    test_sets();
     test_stop_button();
     test_free_and_pads();
     test_outputs();

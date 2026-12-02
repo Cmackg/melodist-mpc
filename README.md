@@ -7,8 +7,8 @@ the same melody follows the new chord. Or set a progression of up to 8 bars and 
 ![Melodist](docs/melodist.png)
 
 ## Playing it
-- **Pads 1-8: chords.** The key's chords I-vii (and I again on pad 8), as triads, 7ths, 9ths or sus chords, or eight
-  chords of your own (CHORDS → CUSTOM). The lit tile is the chord the melody follows.
+- **Pads 1-8: chords.** The key's chords I-vii (and I again on pad 8), as triads, 7ths, 9ths or sus chords; one of
+  Chordsmith's chord sets (CHORDS → SET: Pop Axis, Canon, ... in your key); or eight chords of your own (CUSTOM). The lit tile is the chord the melody follows.
 - **Pads 9-12: phrases A-D.** Four melodies to switch between. **13: GENERATE** a new one in the current slot,
   **14: VARY** it (a few notes change), **15: MUTE**, **16: STOP**. On screen: the same, plus **BACK**, which brings
   back the phrase before the last GENERATE.

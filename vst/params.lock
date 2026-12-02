@@ -137,3 +137,7 @@ prog_8_next
 prog_name_8
 learn
 pad_in
+set
+set_prev
+set_next
+set_name

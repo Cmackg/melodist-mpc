@@ -26,13 +26,13 @@
 #include <string.h>
 
 #define SR 44100
-#define MEL_VERSION "1.1.2"
+#define MEL_VERSION "1.1.3"
 #define MAX_STEPS 128           /* 8 bars of 16ths */
 #define LATE_MS 400             /* our own notes coming back into this track, at most this late */
 #define ROLL_N 16               /* the phrase roll: one bar, a meter a 16th */
 #define ROLL_TOP 24             /* roll heights 1..24 (onset), 25..48 the same height held */
 
-enum { SRC_SCALE, SRC_CUSTOM };
+enum { SRC_SCALE, SRC_SET, SRC_CUSTOM };   /* (before 1.1.3: 0 scale, 1 custom; load_state maps it) */
 enum { HOLD_LATCH, HOLD_HELD };
 enum { CT_FREE, CT_RISE, CT_FALL, CT_ARCH, CT_DIP, CT_WAVE, NUM_CONTOURS };
 
@@ -44,10 +44,11 @@ enum {
     P_HOLD = P_PREV + 4, P_PAD_BASE, P_CHANNEL, P_CHORD_OUT, P_CHORD_CH, P_CHORD_OCT, P_SOUND, P_LEVEL, P_MUTE,
     P_PROG, P_PROG_LEN, P_PROG1,   /* PROGRESSION: on, its length in bars, each bar's chord (0 rest, 1-8 a chord pad) */
     P_LEARN1 = P_PROG1 + 8,        /* LEARN: the note each of the 16 pads sends (-1 none: PAD 1 NOTE, chromatic) */
-    NUM_P = P_LEARN1 + 16
+    P_SET = P_LEARN1 + 16,         /* CHORDS FROM = SET: which of Chordsmith's chord sets */
+    NUM_P
 };
 static const struct { const char *key; int min, max, def; } PDEF[NUM_P] = {
-    {"key", 0, 11, 0}, {"scale", 0, NUM_SCALES - 1, SCALE_MAJOR}, {"source", 0, 1, SRC_SCALE},
+    {"key", 0, 11, 0}, {"scale", 0, NUM_SCALES - 1, SCALE_MAJOR}, {"source", 0, 2, SRC_SCALE},
     {"extension", 0, NUM_EXTS - 1, EXT_7TH}, {"edit", 0, NUM_SLOTS - 1, 0},
     {"cust_root_1", 0, 11, 0}, {"cust_root_2", 0, 11, 2}, {"cust_root_3", 0, 11, 4}, {"cust_root_4", 0, 11, 5},
     {"cust_root_5", 0, 11, 7}, {"cust_root_6", 0, 11, 9}, {"cust_root_7", 0, 11, 11}, {"cust_root_8", 0, 11, 0},
@@ -71,6 +72,7 @@ static const struct { const char *key; int min, max, def; } PDEF[NUM_P] = {
     {"learn_5", -1, 127, -1}, {"learn_6", -1, 127, -1}, {"learn_7", -1, 127, -1}, {"learn_8", -1, 127, -1},
     {"learn_9", -1, 127, -1}, {"learn_10", -1, 127, -1}, {"learn_11", -1, 127, -1}, {"learn_12", -1, 127, -1},
     {"learn_13", -1, 127, -1}, {"learn_14", -1, 127, -1}, {"learn_15", -1, 127, -1}, {"learn_16", -1, 127, -1},
+    {"set", 0, 255, 0},
 };
 
 /* one phrase: per 16th step, a note starts there (len > 0) or not */
@@ -137,6 +139,7 @@ static int flats(const inst_t *s) { return key_uses_flats(s->p[P_KEY], s->p[P_SC
 
 static void slot_chord(const inst_t *s, int slot, chord_t *c) {
     if (s->p[P_SOURCE] == SRC_CUSTOM) chord_from_quality(s->p[P_CROOT + slot], s->p[P_CQUAL + slot], c);
+    else if (s->p[P_SOURCE] == SRC_SET) { if (!set_chord(s->p[P_KEY], clampi(s->p[P_SET], 0, NUM_CHORD_SETS - 1), slot, c)) c->n = 0; }
     else if (slot < 7) diatonic_chord(s->p[P_KEY], s->p[P_SCALE], slot, s->p[P_EXT], c);
     else diatonic_chord(s->p[P_KEY], s->p[P_SCALE], 0, s->p[P_EXT], c);   /* pad 8: the tonic again */
 }
@@ -797,14 +800,14 @@ static void set_param(void *inst, const char *key, const char *val) {
     inst_t *s = inst;
     int i = find_param(key), k;
     if (i >= 0) {
-        int v = clampi((int)lround(atof(val)), PDEF[i].min, PDEF[i].max);
+        int v = clampi((int)lround(atof(val)), PDEF[i].min, i == P_SET ? NUM_CHORD_SETS - 1 : PDEF[i].max);
         if (v == s->p[i]) return;
         int was_len = s->p[P_LENGTH];
         s->p[i] = v;
         if (shapes_phrase(i)) { s->dirty = 1; regen(s); }
         if (i == P_LENGTH && v != was_len) bump(s);
         if (i == P_MUTE && v) mel_stop(s);
-        if (i == P_CHORD_OUT || i == P_CHORD_CH || i == P_CHORD_OCT || i == P_SOURCE || i == P_KEY || i == P_SCALE || i == P_EXT ||
+        if (i == P_SET || i == P_CHORD_OUT || i == P_CHORD_CH || i == P_CHORD_OCT || i == P_SOURCE || i == P_KEY || i == P_SCALE || i == P_EXT ||
             (i >= P_CROOT && i < P_CQUAL + NUM_SLOTS)) {
             if (s->chord_n || (i == P_CHORD_OUT && v)) chord_start(s);
             bump(s);
@@ -836,6 +839,7 @@ static void load_state(inst_t *s, const char *st) {
     static char buf[4096];
     char *save = NULL;
     snprintf(buf, sizeof buf, "%s", st);
+    int old = strstr(st, "source=") && !strstr(st, ";set=") && strncmp(st, "set=", 4);   /* saved before SET existed */
     for (char *kv = strtok_r(buf, ";", &save); kv; kv = strtok_r(NULL, ";", &save)) {
         char *eq = strchr(kv, '=');
         if (!eq) continue;
@@ -843,6 +847,7 @@ static void load_state(inst_t *s, const char *st) {
         int i = find_param(kv);
         if (i >= 0) s->p[i] = clampi(atoi(eq + 1), PDEF[i].min, PDEF[i].max);
     }
+    if (old && s->p[P_SOURCE] == 1) s->p[P_SOURCE] = SRC_CUSTOM;   /* 1 was CUSTOM then */
     regen(s);
     bump(s);
 }
@@ -909,6 +914,7 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
         if (k >= s->p[P_PROG_LEN]) return snprintf(buf, len, "(%s%s)", num, nm) + 1;   /* past LENGTH: not played */
         return snprintf(buf, len, "%s%s", num, nm) + 1;
     }
+    if (!strcmp(key, "set_name")) return snprintf(buf, len, "%s", CHORD_SETS[clampi(s->p[P_SET], 0, NUM_CHORD_SETS - 1)].name) + 1;
     if (!strcmp(key, "prog_len_name")) return snprintf(buf, len, "%d BAR%s", s->p[P_PROG_LEN], s->p[P_PROG_LEN] > 1 ? "S" : "") + 1;
     if (!strcmp(key, "now")) {   /* "Am7  >  PHRASE B  >  BAR 2/4" */
         char nm[32] = "-";

@@ -205,6 +205,7 @@
       "name": "Chords From",
       "options": [
         "Scale",
+        "Set",
         "Custom"
       ],
       "default": 0,
@@ -1106,6 +1107,38 @@
     {
       "key": "pad_in",
       "name": "Pad In",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "set",
+      "name": "Chord Set",
+      "min": 0,
+      "max": 255,
+      "default": 0,
+      "display": "int"
+    },
+    {
+      "key": "set_prev",
+      "name": "Chord Set -",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "set",
+      "step_delta": -1
+    },
+    {
+      "key": "set_next",
+      "name": "Chord Set +",
+      "min": 0,
+      "max": 1,
+      "momentary": true,
+      "step_of": "set",
+      "step_delta": 1
+    },
+    {
+      "key": "set_name",
+      "name": "Chord Set Name",
       "display": "string",
       "type": "readout"
     }
