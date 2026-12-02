@@ -85,6 +85,8 @@ P = [
     # (1.2.1) KEEP: BARS -> PROGRESSION; START/STOP's caption; what was sent, per port
     trigger("keep", "Keep Bars"), readout("run_name", "Run"), readout("sent", "Sent"),
     trigger("clear", "Clear All"),
+    # (1.2.3) the chord loop's own length (BARS)
+    num("loop_len", "Loop Bars", 1, 8, 4), *stepper("loop_len", "Loop Bars"), readout("loop_len_name", "Loop Bars Name"),
 ]
 for p in P:
     if p.get("display") == "int" and "unit" not in p and p["key"].startswith(("roll_", "head_")): p.pop("display")

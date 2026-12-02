@@ -31,7 +31,7 @@ int main(int argc, char **argv) {
         }
     }
     const char *keys[] = {"now", "output", "status", "version", "pad_base_name", "prog_len_name", "prog_name_1", "prog_name_2",
-                          "prog_name_3", "prog_name_4", "prog_name_5", "prog_name_6", "prog_name_7", "prog_name_8", "roll_title", NULL};
+                          "prog_name_3", "prog_name_4", "prog_name_5", "prog_name_6", "prog_name_7", "prog_name_8", "roll_title", "loop_len_name", NULL};
     char v[128], k[32];
     for (int i = 0; keys[i]; i++) { e->get_param(s, keys[i], v, sizeof v); printf("%s=%s\n", keys[i], v); }
     for (int i = 1; i <= 8; i++) { snprintf(k, sizeof k, "chord_%d", i); e->get_param(s, k, v, sizeof v); printf("%s=%s\n", k, v);

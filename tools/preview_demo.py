@@ -69,6 +69,12 @@ for line in layout.splitlines():
     if line.startswith("stepper ") and "get=" in line:
         a = {k: v.strip('"') for k, v in kv(line).items()}
         d.text((int(a["cx"]), int(a["cy"]) - DY), vals.get(a["get"], ""), font=f_read, fill=INK, anchor="mm")
+    if line.startswith("enum_h ") and "key=hold" in line:   # CHORD HOLD's lit option (LOOP)
+        a = {k: v.strip('"') for k, v in kv(line).items()}
+        sw, cx, cy = int(a["sw"]), int(a["cx"]), int(a["cy"]) - DY
+        x0 = cx - sw * 3 // 2 + sw * 2
+        d.rectangle([x0 + 1, cy - 16, x0 + sw - 2, cy + 16], fill=AMBER + (255,))
+        d.text((x0 + sw // 2, cy), "LOOP", font=ImageFont.truetype(FONT, 19), fill=(0x0e, 0x16, 0x22), anchor="mm")
     if line.startswith("readout "):
         a = {k: v.strip('"') for k, v in kv(line).items()}
         cx, cy = int(a["cx"]), int(a["cy"]) - DY

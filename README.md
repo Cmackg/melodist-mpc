@@ -12,8 +12,8 @@ the same melody follows the new chord. Or set a progression of up to 8 bars and 
 - **Pads 9-12: phrases A-D.** Four melodies to switch between. **13: GENERATE** a new one in the current slot,
   **14: VARY** it (a few notes change), **15: MUTE**, **16: STOP**. On screen: the same, plus **BACK**, which brings
   back the phrase before the last GENERATE.
-- **BARS** shows the phrase's bars (MELODY → LENGTH, 1-8) with the chord each one played against last time round,
-  the bar playing lit. Tap a bar to hold the roll on it, tap it again to follow playback. **KEEP** turns the bars of
+- **BARS** is the chord loop: its own length (the stepper under it, 1-8 bars, 4 by default, apart from the melody
+  phrase's LENGTH), each bar with its chord last time round, the bar playing lit. CHORD HOLD sits beside it. Tap a bar to hold the roll on it, tap it again to follow playback. **KEEP** turns the bars of
   the last whole time round into the PROGRESSION and switches it on, so the sequencer's PLAY plays those changes
   back by themselves. **CLEAR** starts over: stopped, no chord, BARS empty, PROGRESSION off with every bar REST, and
   no roll edits (the phrases A-D themselves stay).

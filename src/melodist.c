@@ -26,7 +26,7 @@
 #include <string.h>
 
 #define SR 44100
-#define MEL_VERSION "1.2.2"
+#define MEL_VERSION "1.2.3"
 #define MAX_STEPS 128           /* 8 bars of 16ths */
 #define LATE_MS 400             /* our own notes coming back into this track, at most this late */
 #define ROLL_N 16               /* the phrase roll: one bar, a meter a 16th */
@@ -45,6 +45,7 @@ enum {
     P_PROG, P_PROG_LEN, P_PROG1,   /* PROGRESSION: on, its length in bars, each bar's chord (0 rest, 1-8 a chord pad) */
     P_LEARN1 = P_PROG1 + 8,        /* LEARN: the note each of the 16 pads sends (-1 none: PAD 1 NOTE, chromatic) */
     P_SET = P_LEARN1 + 16,         /* CHORDS FROM = SET: which of Chordsmith's chord sets */
+    P_LOOP_LEN,                    /* BARS: how many bars the chord loop (and BARS) has, apart from the phrase (1.2.3) */
     NUM_P
 };
 static const struct { const char *key; int min, max, def; } PDEF[NUM_P] = {
@@ -72,7 +73,7 @@ static const struct { const char *key; int min, max, def; } PDEF[NUM_P] = {
     {"learn_5", -1, 127, -1}, {"learn_6", -1, 127, -1}, {"learn_7", -1, 127, -1}, {"learn_8", -1, 127, -1},
     {"learn_9", -1, 127, -1}, {"learn_10", -1, 127, -1}, {"learn_11", -1, 127, -1}, {"learn_12", -1, 127, -1},
     {"learn_13", -1, 127, -1}, {"learn_14", -1, 127, -1}, {"learn_15", -1, 127, -1}, {"learn_16", -1, 127, -1},
-    {"set", 0, 255, 0},
+    {"set", 0, 255, 0}, {"loop_len", 1, 8, 4},
 };
 
 /* one phrase: per 16th step, a note starts there (len > 0) or not */
@@ -137,7 +138,8 @@ typedef struct {
     signed char edit[4][MAX_STEPS];
     int view;                       /* the phrase bar the roll holds (a BARS tap or a touch), -1 follows playback */
     unsigned roll_touched;          /* roll columns the host moved with a touch: reported back (put back) */
-    int lane[8];                    /* the chord heard in each phrase bar last time round: -2 not yet, -1 rest, a slot */
+    int lane[8];                    /* the chord each loop bar (BARS) had last time round: -2 not yet, -1 rest, a slot */
+    int cbar;                       /* the loop bar playing (0..loop_len-1), -1 none */
     int lane_done[8], lane_done_ok; /* lane as the last whole time round left it (KEEP and LOOP take that one) */
     long pad_k;                     /* LOOP: the 16th a chord pad was last pressed for (that bar plays it, not the loop) */
     int resuming;                   /* START (not a chord pad) is starting the free clock: the loop goes on */
@@ -495,6 +497,13 @@ static int prog_slot(const inst_t *s, long k, int *bar) {
     return s->p[P_PROG1 + b] - 1;
 }
 
+/* the chord loop's bar for 16th k (0..LOOP LENGTH-1) */
+static int loop_bar(const inst_t *s, long k) {
+    int L = clampi(s->p[P_LOOP_LEN], 1, 8);
+    long q = k - s->k_base, b = q >= 0 ? q / 16 : -((-q + 15) / 16);
+    return (int)((b % L + L) % L);
+}
+
 static void play_step(inst_t *s, long k) {
     if (s->dirty) regen(s);
     if (s->p[P_PROG] && s->running) {
@@ -508,22 +517,25 @@ static void play_step(inst_t *s, long k) {
     }
     int n = s->ph.n, i = (int)(((k - s->k_base) % n + n) % n);
     s->step = i;
-    if (i == 0 && s->lane[0] != -2) { memcpy(s->lane_done, s->lane, sizeof s->lane); s->lane_done_ok = 1; }   /* a time round ended */
+    /* the chord loop's bars (BARS, LOOP LENGTH): counted from the same start as the phrase, but their own length */
+    int L = clampi(s->p[P_LOOP_LEN], 1, 8), cb = loop_bar(s, k), in_bar = (int)(((k - s->k_base) % 16 + 16) % 16);
+    if (cb != s->cbar) { s->cbar = cb; bump(s); }
+    (void)L;
+    if (cb == 0 && in_bar == 0 && s->lane[0] != -2) { memcpy(s->lane_done, s->lane, sizeof s->lane); s->lane_done_ok = 1; }   /* round */
     /* LOOP: a bar starting with no pad pressed for it plays the chord it had last time round (a REST stays a rest) */
-    if (i % 16 == 0 && i / 16 < 8 && s->p[P_HOLD] == HOLD_LOOP && !s->p[P_PROG] && s->running && s->lane_done_ok &&
+    if (in_bar == 0 && s->p[P_HOLD] == HOLD_LOOP && !s->p[P_PROG] && s->running && s->lane_done_ok &&
         s->pad_k < k - 2) {
-        int want = s->lane_done[i / 16];
+        int want = s->lane_done[cb];
         if (want != -2 && want != s->slot) {
             s->slot = want;
             if (want >= 0) chord_start(s); else chord_stop(s);
             mel_follow(s);
         }
     }
-    if (i % 16 < 4 && i / 16 < 8) {   /* BARS: the chord this bar plays against (a pad pressed late in its first beat too) */
-        int was = s->lane[i / 16];
-        s->lane[i / 16] = s->slot >= 0 && s->running ? s->slot : -1;
-        if (s->p[P_HOLD] == HOLD_LOOP && s->running && s->slot < 0 && s->lane_done_ok) s->lane[i / 16] = -1;
-        if (was != s->lane[i / 16]) bump(s);
+    if (in_bar < 4) {   /* BARS: the chord this bar plays against (a pad pressed late in its first beat too) */
+        int was = s->lane[cb];
+        s->lane[cb] = s->slot >= 0 && s->running ? s->slot : -1;
+        if (was != s->lane[cb]) bump(s);
     }
     if (!s->running) { set_head(s, -1); return; }   /* stopped (pad 16) while the sequencer plays: bars count as rests */
     update_roll(s, s->view >= 0 ? s->view : i / 16);
@@ -658,9 +670,9 @@ static void pick_chord(inst_t *s, int slot) {
     s->slot = slot;
     s->last_slot = slot;
     if (!s->resuming) { s->pad_k = s->k_next; s->pad_fresh = 1; }   /* LOOP: the coming bar plays this chord, keeps it */
-    if (s->running && s->ph.n > 0 && !s->resuming) {
-        int n = s->ph.n, i = (int)(((s->k_next - s->k_base) % n + n) % n);
-        if (i / 16 < 8 && s->lane[i / 16] != slot) { s->lane[i / 16] = slot; bump(s); }
+    if (s->running && !s->resuming) {   /* this bar of the loop now has this chord */
+        int cb = loop_bar(s, s->k_next);
+        if (s->lane[cb] != slot) { s->lane[cb] = slot; bump(s); }
     }
     if (changed || !s->chord_n) chord_start(s);
     if (changed) mel_follow(s);
@@ -720,8 +732,7 @@ static void action(inst_t *s, int act) {
         bump(s);
         break;
     case TAP_KEEP: {   /* BARS -> PROGRESSION: the chords the bars played become the progression, and it is on */
-        int bars = s->ph.n / 16, prev = 0;
-        if (bars > 8) bars = 8;
+        int bars = clampi(s->p[P_LOOP_LEN], 1, 8), prev = 0;
         const int *lane = s->lane_done_ok ? s->lane_done : s->lane;   /* the last whole time round, if there was one */
         for (int b = 0; b < bars; b++) {
             int v = lane[b] == -2 ? prev : lane[b] + 1;   /* a bar not heard yet keeps the one before */
@@ -848,6 +859,7 @@ static void *create(const char *dir) {
     s->last_in = s->last_pad = -1;
     s->idle_ppq = -1;
     s->view = -1;
+    s->cbar = -1;
     s->last_slot = -1;
     s->pad_k = -1000000;
     for (int b = 0; b < 8; b++) s->lane[b] = -2;
@@ -931,7 +943,8 @@ static void set_param(void *inst, const char *key, const char *val) {
         int was_len = s->p[P_LENGTH];
         s->p[i] = v;
         if (shapes_phrase(i)) { s->dirty = 1; regen(s); }
-        if (i == P_LENGTH && v != was_len) { for (int b = 0; b < 8; b++) s->lane[b] = -2; s->lane_done_ok = 0; bump(s); }
+        if (i == P_LENGTH && v != was_len) bump(s);
+        if (i == P_LOOP_LEN) { for (int b = 0; b < 8; b++) s->lane[b] = -2; s->lane_done_ok = 0; bump(s); }   /* a new loop */
         if (i == P_MUTE && v) mel_stop(s);
         if (i == P_SET || i == P_CHORD_OUT || i == P_CHORD_CH || i == P_CHORD_OCT || i == P_SOURCE || i == P_KEY || i == P_SCALE || i == P_EXT ||
             (i >= P_CROOT && i < P_CQUAL + NUM_SLOTS)) {
@@ -960,8 +973,13 @@ static void set_param(void *inst, const char *key, const char *val) {
         bump(s);
         return;
     }
-    if ((k = indexed(key, "lane_", 8)) >= 0) {   /* a BARS tap: the roll shows that bar and holds it; again: follows */
-        if (atof(val) > 0.5 && k < s->ph.n / 16) { s->view = s->view == k ? -1 : k; update_roll(s, s->view >= 0 ? s->view : s->roll_bar); bump(s); }
+    if ((k = indexed(key, "lane_", 8)) >= 0) {   /* a BARS tap: the roll holds the phrase bar playing in that loop bar */
+        if (atof(val) > 0.5 && k < s->p[P_LOOP_LEN]) {
+            int pb = k % (s->ph.n / 16);
+            s->view = s->view == pb ? -1 : pb;
+            update_roll(s, s->view >= 0 ? s->view : s->roll_bar);
+            bump(s);
+        }
         return;
     }
     if (!strcmp(key, "generate")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_GENERATE); return; }
@@ -1017,7 +1035,7 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
             memcpy(tmp, key, kl - 3); tmp[kl - 3] = 0;
             if ((k = indexed(tmp, "chord_", NUM_SLOTS)) >= 0) return snprintf(buf, len, "%d", s->slot == k) + 1;
             if ((k = indexed(tmp, "phr_", 4)) >= 0) return snprintf(buf, len, "%d", s->p[P_PHRASE] == k) + 1;
-            if ((k = indexed(tmp, "lane_", 8)) >= 0) return snprintf(buf, len, "%d", (s->running || s->playing) && s->step >= 0 && s->step / 16 == k) + 1;
+            if ((k = indexed(tmp, "lane_", 8)) >= 0) return snprintf(buf, len, "%d", (s->running || s->playing) && s->step >= 0 && s->cbar == k) + 1;
         }
     }
     if ((k = indexed(key, "chord_", NUM_SLOTS)) >= 0) {
@@ -1065,13 +1083,14 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
         return snprintf(buf, len, "%s%s", num, nm) + 1;
     }
     if ((k = indexed(key, "lane_", 8)) >= 0) {   /* "Dm7": the chord bar k played against last time round ("2": not yet) */
-        if (k >= s->ph.n / 16) return snprintf(buf, len, " ") + 1;
+        if (k >= s->p[P_LOOP_LEN]) return snprintf(buf, len, " ") + 1;
         if (s->lane[k] == -2) return snprintf(buf, len, "%d", k + 1) + 1;
         if (s->lane[k] < 0) return snprintf(buf, len, "REST") + 1;
         chord_t c; char nm[32];
         slot_chord(s, s->lane[k], &c); chord_name(&c, flats(s), nm, sizeof nm);
         return snprintf(buf, len, "%s", nm) + 1;
     }
+    if (!strcmp(key, "loop_len_name")) return snprintf(buf, len, "%d BAR%s", s->p[P_LOOP_LEN], s->p[P_LOOP_LEN] > 1 ? "S" : "") + 1;
     if (!strcmp(key, "run_name")) return snprintf(buf, len, "%s", s->running ? "STOP" : "START") + 1;
     if (!strcmp(key, "sent")) {   /* what Melodist has sent, per port and channel (SETUP) */
         if (s->p[P_CHORD_OUT])
@@ -1082,8 +1101,8 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
     }
     if (!strcmp(key, "roll_title")) {
         int bars = s->ph.n / 16, shown = s->view >= 0 ? s->view : s->roll_bar;
-        if (s->view >= 0) return snprintf(buf, len, "BAR %d OF %d HELD: TAP IT ABOVE TO FOLLOW", shown + 1, bars) + 1;
-        return snprintf(buf, len, "BAR %d OF %d   DRAG A NOTE TO EDIT", shown + 1, bars) + 1;
+        if (s->view >= 0) return snprintf(buf, len, "PHRASE BAR %d OF %d HELD: TAP AGAIN TO FOLLOW", shown + 1, bars) + 1;
+        return snprintf(buf, len, "PHRASE BAR %d OF %d   DRAG A NOTE TO EDIT", shown + 1, bars) + 1;
     }
     if (!strcmp(key, "set_name")) return snprintf(buf, len, "%s", CHORD_SETS[clampi(s->p[P_SET], 0, NUM_CHORD_SETS - 1)].name) + 1;
     if (!strcmp(key, "prog_len_name")) return snprintf(buf, len, "%d BAR%s", s->p[P_PROG_LEN], s->p[P_PROG_LEN] > 1 ? "S" : "") + 1;

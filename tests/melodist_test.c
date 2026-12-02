@@ -681,6 +681,29 @@ static void test_loop(void) {
     E->destroy(s);
 }
 
+/* LOOP with the defaults: a 2-bar phrase and a 4-bar chord loop (1.2.2 tied the loop to the phrase, so C D E F
+ * over a 2-bar phrase came round as E F E F) */
+static void test_loop_default(void) {
+    void *s = E->create(NULL);
+    int bad = 0, seen = 0;
+    long last_bar = -1;
+    pad(s, 0, 1); pad(s, 0, 0);
+    for (int b = 0; b < 12 * 690; b++) {
+        long k = melodist_k(s), bar = k / 16;
+        if (bar != last_bar && k % 16 == 0) { last_bar = bar; if (bar >= 1 && bar < 4) { pad(s, (int)bar, 1); pad(s, (int)bar, 0); } }
+        idle(s, 1);
+        long kk = melodist_k(s) - 1;
+        if (kk % 16 >= 2 && kk % 16 <= 13 && kk / 16 >= 4) { seen++; if (lit(s) != (int)(kk / 16) % 4 + 1) bad++; }
+    }
+    char b[96]; E->get_param(s, "loop_len_name", b, sizeof b);
+    CHECK(!bad && seen > 1000 && melodist_phrase(s)->n == 32 && !strcmp(b, "4 BARS"),
+          "defaults (2-bar phrase, %s loop): C D E F come round as C D E F (%d of %d wrong)", b, bad, seen);
+    seti(s, "loop_len", 2);
+    E->get_param(s, "lane_3", b, sizeof b);
+    CHECK(!strcmp(b, " "), "LOOP 2 BARS: BARS shows 2 ('%s' in the 3rd)", b);
+    E->destroy(s);
+}
+
 static void test_free_and_pads(void) {
     void *s = E->create(NULL);
     seti(s, "hold", 0);   /* LATCH (LOOP: test_loop) */
@@ -834,6 +857,7 @@ int main(void) {
     test_progression();
     test_learn();
     test_loop();
+    test_loop_default();
     test_start_stop();
     test_lane();
     test_roll_edit();
