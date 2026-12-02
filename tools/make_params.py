@@ -76,6 +76,8 @@ P = [
     num("prog_len", "Prog Length", 1, 8, 4), *stepper("prog_len", "Prog Length"), readout("prog_len_name", "Prog Length Name"),
     *[x for i, d in enumerate([1, 6, 4, 5, 1, 3, 4, 5], 1) for x in
       [num("prog_%d" % i, "Bar %d Chord" % i, 0, 8, d), *stepper("prog_%d" % i, "Bar %d" % i), readout("prog_name_%d" % i, "Bar %d Name" % i)]],
+    # (1.1.1) LEARN: tap the pads in order, for any pad layout; what the last pad sent
+    trigger("learn", "Learn Pads"), readout("pad_in", "Pad In"),
 ]
 for p in P:
     if p.get("display") == "int" and "unit" not in p and p["key"].startswith(("roll_", "head_")): p.pop("display")

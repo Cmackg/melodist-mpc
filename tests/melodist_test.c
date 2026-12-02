@@ -377,6 +377,61 @@ static void test_progression(void) {
     E->destroy(s);
 }
 
+/* pads that don't send chromatic notes from 36: MPC's Pad Perform in a scale (C major from C0: pad 1 = 24, pad 8 =
+ * 36, then D1 E1...), as on a Live III (2026-12-02: "pad 1 produces nothing until pad 8"). LEARN maps them. */
+static void note(void *s, int n, int on) { uint8_t m[3] = {(uint8_t)(on ? 0x90 : 0x80), (uint8_t)n, (uint8_t)(on ? 100 : 0)}; E->midi(s, m, 3); }
+static void test_learn(void) {
+    void *s = E->create(NULL);
+    int perform[16];
+    for (int i = 0; i < 16; i++) perform[i] = 24 + scale_note(0, SCALE_MAJOR, i);
+    char b[96];
+    note(s, perform[0], 1); note(s, perform[0], 0); idle(s, 2);
+    E->get_param(s, "pad_in", b, sizeof b);
+    CHECK(geti(s, "chord_1_on") == 0 && strstr(b, "IN: 24") && strstr(b, "NOT A PAD"), "before LEARN: pad 1 (24) is no pad: '%s'", b);
+    E->get_param(s, "now", b, sizeof b);
+    CHECK(strstr(b, "LEARN") != NULL, "PLAY's line says so: '%s'", b);
+    note(s, perform[7], 1); note(s, perform[7], 0); idle(s, 2);
+    CHECK(geti(s, "chord_1_on") == 1, "before LEARN: pad 8 (36) plays chord 1 (the bug as seen)");
+    set(s, "stop", "1"); idle(s, 1);
+    set(s, "learn", "1"); idle(s, 1);
+    E->get_param(s, "pad_in", b, sizeof b);
+    CHECK(strstr(b, "TAP PAD 1") != NULL, "LEARN: '%s'", b);
+    ev_n = 0;
+    for (int i = 0; i < 16; i++) { note(s, perform[i], 1); note(s, perform[i], 0); idle(s, 1); }
+    CHECK(ev_n == 0 && geti(s, "learn") == 0, "learning plays nothing, and ends after pad 16");
+    E->get_param(s, "pad_base_name", b, sizeof b);
+    CHECK(!strcmp(b, "LEARNED (16)"), "PAD 1 NOTE says '%s'", b);
+    int ok = 1;
+    for (int i = 0; i < 8; i++) {
+        char k[24]; snprintf(k, sizeof k, "chord_%d_on", i + 1);
+        note(s, perform[i], 1); note(s, perform[i], 0); idle(s, 2);
+        ok &= geti(s, k) == 1;
+    }
+    CHECK(ok, "after LEARN: pads 1-8 pick chords 1-8");
+    note(s, perform[9], 1); note(s, perform[9], 0); idle(s, 1);
+    CHECK(geti(s, "phrase") == 1, "pad 10 picks phrase B");
+    E->get_param(s, "pad_in", b, sizeof b);
+    CHECK(strstr(b, "= PAD 10") != NULL, "'%s'", b);
+    /* saved with the project */
+    static char st[4096];
+    E->get_param(s, "state", st, sizeof st);
+    void *s2 = E->create(NULL);
+    set(s2, "state", st);
+    note(s2, perform[2], 1); idle(s2, 2);
+    CHECK(geti(s2, "chord_3_on") == 1, "a reloaded project keeps the learned pads");
+    /* LEARN again after 3 pads ends early: those 3, the rest unmapped */
+    set(s2, "learn", "1"); idle(s2, 1);
+    for (int i = 0; i < 3; i++) { note(s2, 60 + i, 1); note(s2, 60 + i, 0); }
+    set(s2, "learn", "1"); idle(s2, 1);
+    E->get_param(s2, "pad_base_name", b, sizeof b);
+    CHECK(!strcmp(b, "LEARNED (3)"), "ended early: '%s'", b);
+    /* PAD 1 NOTE: chromatic again */
+    seti(s2, "pad_base", 40); seti(s2, "pad_base", 36);
+    note(s2, 37, 1); idle(s2, 2);
+    CHECK(geti(s2, "chord_2_on") == 1, "PAD 1 NOTE changed: chromatic from 36 again");
+    E->destroy(s); E->destroy(s2);
+}
+
 static void test_free_and_pads(void) {
     void *s = E->create(NULL);
     ev_n = 0;
@@ -518,6 +573,7 @@ int main(void) {
     test_pitch();
     test_timing();
     test_progression();
+    test_learn();
     test_free_and_pads();
     test_outputs();
     test_screen_and_state();

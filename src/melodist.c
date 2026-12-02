@@ -26,7 +26,7 @@
 #include <string.h>
 
 #define SR 44100
-#define MEL_VERSION "1.1.0"
+#define MEL_VERSION "1.1.1"
 #define MAX_STEPS 128           /* 8 bars of 16ths */
 #define LATE_MS 400             /* our own notes coming back into this track, at most this late */
 #define ROLL_N 16               /* the phrase roll: one bar, a meter a 16th */
@@ -43,7 +43,8 @@ enum {
     P_PHRASE, P_SEED, P_VAR = P_SEED + 4, P_PREV = P_VAR + 4,
     P_HOLD = P_PREV + 4, P_PAD_BASE, P_CHANNEL, P_CHORD_OUT, P_CHORD_CH, P_CHORD_OCT, P_SOUND, P_LEVEL, P_MUTE,
     P_PROG, P_PROG_LEN, P_PROG1,   /* PROGRESSION: on, its length in bars, each bar's chord (0 rest, 1-8 a chord pad) */
-    NUM_P = P_PROG1 + 8
+    P_LEARN1 = P_PROG1 + 8,        /* LEARN: the note each of the 16 pads sends (-1 none: PAD 1 NOTE, chromatic) */
+    NUM_P = P_LEARN1 + 16
 };
 static const struct { const char *key; int min, max, def; } PDEF[NUM_P] = {
     {"key", 0, 11, 0}, {"scale", 0, NUM_SCALES - 1, SCALE_MAJOR}, {"source", 0, 1, SRC_SCALE},
@@ -66,6 +67,10 @@ static const struct { const char *key; int min, max, def; } PDEF[NUM_P] = {
     {"prog", 0, 1, 0}, {"prog_len", 1, 8, 4},
     {"prog_1", 0, 8, 1}, {"prog_2", 0, 8, 6}, {"prog_3", 0, 8, 4}, {"prog_4", 0, 8, 5},
     {"prog_5", 0, 8, 1}, {"prog_6", 0, 8, 3}, {"prog_7", 0, 8, 4}, {"prog_8", 0, 8, 5},
+    {"learn_1", -1, 127, -1}, {"learn_2", -1, 127, -1}, {"learn_3", -1, 127, -1}, {"learn_4", -1, 127, -1},
+    {"learn_5", -1, 127, -1}, {"learn_6", -1, 127, -1}, {"learn_7", -1, 127, -1}, {"learn_8", -1, 127, -1},
+    {"learn_9", -1, 127, -1}, {"learn_10", -1, 127, -1}, {"learn_11", -1, 127, -1}, {"learn_12", -1, 127, -1},
+    {"learn_13", -1, 127, -1}, {"learn_14", -1, 127, -1}, {"learn_15", -1, 127, -1}, {"learn_16", -1, 127, -1},
 };
 
 /* one phrase: per 16th step, a note starts there (len > 0) or not */
@@ -118,9 +123,11 @@ typedef struct {
     char now_text[64];
     int last_pitch;
     unsigned changed;               /* settings the engine changed itself (pads 9-12, 15): bit 0 mute, 1 phrase */
+    int learning;                   /* LEARN: the pad to tap next (0-15), -1 not learning */
+    int last_in, last_pad;          /* the last note-on in, and the pad it is (-1 none), for SETUP's readout */
 } inst_t;
 
-enum { TAP_GENERATE, TAP_VARY, TAP_BACK, TAP_STOP, TAP_PANIC, TAP_PHRASE0, TAP_CHORD0 = TAP_PHRASE0 + 4 };
+enum { TAP_GENERATE, TAP_VARY, TAP_BACK, TAP_STOP, TAP_PANIC, TAP_PHRASE0, TAP_CHORD0 = TAP_PHRASE0 + 4, TAP_LEARN = 30 };
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 static int flats(const inst_t *s) { return key_uses_flats(s->p[P_KEY], s->p[P_SCALE]); }
@@ -616,6 +623,32 @@ static void panic(inst_t *s) {
     set_head(s, -1);
 }
 
+/* which pad (0-15) a note is: the learned notes if LEARN was used, else chromatic from PAD 1 NOTE; -1 none */
+static int pad_of(const inst_t *s, int note) {
+    if (s->p[P_LEARN1] >= 0) {
+        for (int i = 0; i < 16; i++) if (s->p[P_LEARN1 + i] == note) return i;
+        return -1;
+    }
+    int d = note - s->p[P_PAD_BASE];
+    return d >= 0 && d < 16 ? d : -1;
+}
+
+/* LEARN: tap the pads 1, 2, 3... in order; each one's note is kept. LEARN again ends early (pads not tapped do
+ * nothing). Works with any pad layout (a Pad Perform scale, a custom note map). */
+static void learn_tap(inst_t *s) {
+    if (s->learning < 0) { s->learning = 0; bump(s); return; }
+    s->learning = -1;   /* ended early: what was tapped is kept (nothing tapped: the map as it was) */
+    bump(s);
+}
+
+static void learn_note(inst_t *s, int note) {
+    if (s->learning == 0) for (int i = 0; i < 16; i++) s->p[P_LEARN1 + i] = -1;   /* a new map */
+    for (int i = 0; i < s->learning; i++) if (s->p[P_LEARN1 + i] == note) return;   /* the same pad twice */
+    s->p[P_LEARN1 + s->learning] = note;
+    if (++s->learning >= 16) s->learning = -1;
+    bump(s);
+}
+
 static void midi(void *inst, const uint8_t *msg, int len) {
     inst_t *s = inst;
     if (len < 3) return;
@@ -625,8 +658,10 @@ static void midi(void *inst, const uint8_t *msg, int len) {
     int on = st == 0x90 && vel > 0;
     if (echoed(s, ch, note, on)) return;   /* our own notes, back through this track's MIDI input */
     s->held_in[note] = (unsigned char)on;
-    int d = note - s->p[P_PAD_BASE];
-    if (d < 0 || d >= 16) return;
+    if (s->learning >= 0) { if (on) learn_note(s, note); return; }
+    int d = pad_of(s, note);
+    if (on) { s->last_in = note; s->last_pad = d; bump(s); }
+    if (d < 0) return;
     if (d < NUM_SLOTS) {
         if (on) { s->held_pads |= 1u << d; pick_chord(s, d); }
         else {
@@ -659,6 +694,8 @@ static void *create(const char *dir) {
     s->step = -1;
     s->head = -1;
     s->prog_bar = -1;
+    s->learning = -1;
+    s->last_in = s->last_pad = -1;
     s->bpm = 120;
     s->rng = 0x6d2b79f5u;
     s->lim = 1.0f;
@@ -678,6 +715,7 @@ static void render(void *inst, int16_t *out, int frames) {
     inst_t *s = inst;
     unsigned taps = atomic_exchange(&s->taps, 0);
     if (taps & (1u << TAP_PANIC)) panic(s);
+    if (taps & (1u << TAP_LEARN)) learn_tap(s);
     for (int a = 0; a < TAP_CHORD0; a++) if (a != TAP_PANIC && (taps & (1u << a))) action(s, a);
     for (int c = 0; c < NUM_SLOTS; c++)
         if (taps & (1u << (TAP_CHORD0 + c))) {
@@ -749,6 +787,7 @@ static void set_param(void *inst, const char *key, const char *val) {
             s->running = 0; s->free_clock = 0; set_head(s, -1);
         }
         if (i >= P_PROG_LEN && i < P_PROG1 + 8) bump(s);
+        if (i == P_PAD_BASE) { for (int q = 0; q < 16; q++) s->p[P_LEARN1 + q] = -1; s->learning = -1; bump(s); }   /* chromatic again */
         return;
     }
     if ((k = indexed(key, "chord_", NUM_SLOTS)) >= 0) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << (TAP_CHORD0 + k)); if (s->p[P_SOURCE] == SRC_CUSTOM) s->p[P_EDIT] = k; return; }
@@ -757,6 +796,7 @@ static void set_param(void *inst, const char *key, const char *val) {
     if (!strcmp(key, "vary")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_VARY); return; }
     if (!strcmp(key, "back")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_BACK); return; }
     if (!strcmp(key, "stop")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_STOP); return; }
+    if (!strcmp(key, "learn")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_LEARN); return; }
     if (!strcmp(key, "panic")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_PANIC); return; }
     if (!strcmp(key, "edit_root")) { s->p[P_CROOT + s->p[P_EDIT]] = clampi((int)lround(atof(val)), 0, 11); if (s->chord_n) chord_start(s); bump(s); return; }
     if (!strcmp(key, "edit_qual")) { s->p[P_CQUAL + s->p[P_EDIT]] = clampi((int)lround(atof(val)), 0, quality_count() - 1); if (s->chord_n) chord_start(s); bump(s); return; }
@@ -815,7 +855,17 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
         if (key[1] == 'h' && key[5] == '_') return snprintf(buf, len, "%d", s->p[P_CHORD_CH]) + 1;
         if (key[1] == 'h') return snprintf(buf, len, "%d", s->p[P_CHANNEL]) + 1;
         static const char *const NM[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+        if (s->p[P_LEARN1] >= 0) { int n = 0; for (int q = 0; q < 16; q++) n += s->p[P_LEARN1 + q] >= 0; return snprintf(buf, len, "LEARNED (%d)", n) + 1; }
         return snprintf(buf, len, "%d (%s%d)", s->p[P_PAD_BASE], NM[s->p[P_PAD_BASE] % 12], s->p[P_PAD_BASE] / 12 - 2) + 1;
+    }
+    if (!strcmp(key, "pad_in")) {   /* LEARN's prompt, or what the last pad sent and which pad Melodist takes it for */
+        static const char *const NM[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+        if (s->learning >= 0) return snprintf(buf, len, "LEARN: TAP PAD %d (LEARN AGAIN TO END)", s->learning + 1) + 1;
+        if (s->last_in < 0) return snprintf(buf, len, "TAP A PAD: ITS NOTE SHOWS HERE") + 1;
+        char nm[24];
+        snprintf(nm, sizeof nm, "%s%d", NM[s->last_in % 12], s->last_in / 12 - 2);
+        if (s->last_pad < 0) return snprintf(buf, len, "IN: %d (%s) = NOT A PAD: USE LEARN", s->last_in, nm) + 1;
+        return snprintf(buf, len, "IN: %d (%s) = PAD %d", s->last_in, nm, s->last_pad + 1) + 1;
     }
     if ((k = indexed(key, "prog_name_", 8)) >= 0) {   /* "6  Am7", "REST"; in brackets past LENGTH (not played) */
         int v = s->p[P_PROG1 + k];
@@ -836,6 +886,8 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
             return snprintf(buf, len, "%s   PROG BAR %d/%d   PHRASE %c", s->slot >= 0 ? nm : "REST", s->prog_bar + 1,
                             s->p[P_PROG_LEN], 'A' + s->p[P_PHRASE]) + 1;
         if (s->p[P_PROG]) return snprintf(buf, len, "PROGRESSION: PLAY, OR A CHORD PAD   PHRASE %c", 'A' + s->p[P_PHRASE]) + 1;
+        if (s->slot < 0 && s->last_in >= 0 && s->last_pad < 0)
+            return snprintf(buf, len, "PAD NOTE %d IS NOT A PAD: SETUP > LEARN", s->last_in) + 1;
         if (s->slot < 0) return snprintf(buf, len, "PICK A CHORD (PADS 1-8)   PHRASE %c", 'A' + s->p[P_PHRASE]) + 1;
         return snprintf(buf, len, "%s   PHRASE %c   BAR %d/%d%s", nm, 'A' + s->p[P_PHRASE], s->roll_bar + 1, bars,
                         s->playing ? "" : s->free_clock ? "   FREE" : "") + 1;
@@ -849,6 +901,7 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
     }
     if (!strcmp(key, "version")) return snprintf(buf, len, "VERSION %s", MEL_VERSION) + 1;
     if (!strcmp(key, "contour_name")) return snprintf(buf, len, "%s", CONTOURS[s->p[P_CONTOUR]]) + 1;
+    if (!strcmp(key, "learn")) return snprintf(buf, len, "%d", s->learning >= 0) + 1;
     if (!strcmp(key, "generate") || !strcmp(key, "vary") || !strcmp(key, "back") || !strcmp(key, "stop") || !strcmp(key, "panic"))
         return snprintf(buf, len, "0") + 1;
     if (!strcmp(key, "state")) {
