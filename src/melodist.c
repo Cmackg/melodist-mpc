@@ -26,7 +26,7 @@
 #include <string.h>
 
 #define SR 44100
-#define MEL_VERSION "1.2.3"
+#define MEL_VERSION "1.2.4"
 #define MAX_STEPS 128           /* 8 bars of 16ths */
 #define LATE_MS 400             /* our own notes coming back into this track, at most this late */
 #define ROLL_N 16               /* the phrase roll: one bar, a meter a 16th */
@@ -144,6 +144,7 @@ typedef struct {
     long pad_k;                     /* LOOP: the 16th a chord pad was last pressed for (that bar plays it, not the loop) */
     int resuming;                   /* START (not a chord pad) is starting the free clock: the loop goes on */
     int pad_fresh;                  /* a chord pad came in since the last block (it counts for the sequencer's Start) */
+    int pending;                    /* LOOP: a pad pressed in a bar's last beat, for the next bar (-1 none) */
 } inst_t;
 
 enum { TAP_GENERATE, TAP_VARY, TAP_BACK, TAP_STOP, TAP_PANIC, TAP_PHRASE0, TAP_CHORD0 = TAP_PHRASE0 + 4, TAP_CLEAR = 28, TAP_KEEP = 29, TAP_LEARN = 30 };
@@ -522,6 +523,15 @@ static void play_step(inst_t *s, long k) {
     if (cb != s->cbar) { s->cbar = cb; bump(s); }
     (void)L;
     if (cb == 0 && in_bar == 0 && s->lane[0] != -2) { memcpy(s->lane_done, s->lane, sizeof s->lane); s->lane_done_ok = 1; }   /* round */
+    /* LOOP: a pad pressed in the last beat of the bar before is this bar's chord, from its first 16th */
+    if (in_bar == 0 && s->pending >= 0) {
+        int was = s->slot;
+        s->slot = s->last_slot = s->pending;
+        s->pending = -1;
+        s->pad_k = k;
+        if (s->slot != was || !s->chord_n) chord_start(s);
+        if (s->slot != was) mel_follow(s);
+    }
     /* LOOP: a bar starting with no pad pressed for it plays the chord it had last time round (a REST stays a rest) */
     if (in_bar == 0 && s->p[P_HOLD] == HOLD_LOOP && !s->p[P_PROG] && s->running && s->lane_done_ok &&
         s->pad_k < k - 2) {
@@ -666,6 +676,21 @@ static void pick_chord(inst_t *s, int slot) {
         else if (!s->free_clock) free_start(s);
         return;
     }
+    /* LOOP, playing: a pad in the last beat of a bar is meant for the next one (a player hits it a little early): it
+     * waits for the bar line, and goes in the loop there */
+    if (s->p[P_HOLD] == HOLD_LOOP && s->running && !s->resuming && s->step >= 0) {
+        long q = s->k_next - s->k_base;
+        int in_bar = (int)((q % 16 + 16) % 16);
+        if (in_bar >= 12) {
+            long next = s->k_next + (16 - in_bar);
+            int cb = loop_bar(s, next);
+            s->pending = slot;
+            s->pad_fresh = 1;
+            if (s->lane[cb] != slot) { s->lane[cb] = slot; bump(s); }
+            return;
+        }
+    }
+    s->pending = -1;
     int changed = slot != s->slot;
     s->slot = slot;
     s->last_slot = slot;
@@ -687,6 +712,7 @@ static void pick_chord(inst_t *s, int slot) {
 }
 
 static void release_chord(inst_t *s) {
+    s->pending = -1;
     if (s->p[P_PROG]) { s->prog_stopped = 1; s->prog_bar = -1; }
     s->slot = -1;
     chord_stop(s);
@@ -862,6 +888,7 @@ static void *create(const char *dir) {
     s->cbar = -1;
     s->last_slot = -1;
     s->pad_k = -1000000;
+    s->pending = -1;
     for (int b = 0; b < 8; b++) s->lane[b] = -2;
     s->bpm = 120;
     s->rng = 0x6d2b79f5u;
@@ -1118,6 +1145,11 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
         if (s->slot < 0 && s->last_in >= 0 && s->last_pad < 0)
             return snprintf(buf, len, "PAD NOTE %d IS NOT A PAD: SETUP > LEARN", s->last_in) + 1;
         if (s->slot < 0) return snprintf(buf, len, "PICK A CHORD (PADS 1-8)   PHRASE %c", 'A' + s->p[P_PHRASE]) + 1;
+        if (s->pending >= 0) {   /* a pad hit in a bar's last beat: it starts on the bar line */
+            chord_t c; char nx[32];
+            slot_chord(s, s->pending, &c); chord_name(&c, flats(s), nx, sizeof nx);
+            return snprintf(buf, len, "%s   NEXT: %s   PHRASE %c", nm, nx, 'A' + s->p[P_PHRASE]) + 1;
+        }
         return snprintf(buf, len, "%s   PHRASE %c   BAR %d/%d%s", nm, 'A' + s->p[P_PHRASE], s->roll_bar + 1, bars,
                         s->playing ? "" : s->free_clock ? "   FREE" : "") + 1;
     }

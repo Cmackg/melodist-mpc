@@ -704,6 +704,32 @@ static void test_loop_default(void) {
     E->destroy(s);
 }
 
+/* LOOP with a player's timing: pad 1 starts it, pads 2, 3, 4 hit around each bar line, up to three 16ths early or
+ * late (1.2.3 put an early hit into the bar before it, so which chord stayed in the loop felt random) */
+static void test_loop_timing(void) {
+    for (int trial = 0; trial < 7; trial++) {
+        int off = trial - 3;   /* -3..+3 16ths from the bar line */
+        void *s = E->create(NULL);
+        pad(s, 0, 1); pad(s, 0, 0);
+        int pressed[4] = {1, 0, 0, 0}, bad = 0, seen = 0;
+        for (int b = 0; b < 12 * 690; b++) {
+            long k = melodist_k(s);
+            for (int bar = 1; bar < 4; bar++)
+                if (!pressed[bar] && k >= 16 * bar + off) { pressed[bar] = 1; pad(s, bar, 1); pad(s, bar, 0); }
+            idle(s, 1);
+            long kk = melodist_k(s) - 1;
+            if (kk % 16 >= 4 && kk % 16 <= 11 && kk / 16 >= 4) { seen++; if (lit(s) != (int)(kk / 16) % 4 + 1) bad++; }
+        }
+        char b1[24], b2[24], b3[24], b4[24];
+        E->get_param(s, "lane_1", b1, sizeof b1); E->get_param(s, "lane_2", b2, sizeof b2);
+        E->get_param(s, "lane_3", b3, sizeof b3); E->get_param(s, "lane_4", b4, sizeof b4);
+        CHECK(!bad && seen > 1000 && !strcmp(b1, "Cmaj7") && !strcmp(b2, "Dm7") && !strcmp(b3, "Em7") && !strcmp(b4, "Fmaj7"),
+              "LOOP, pads hit %+d 16th(s) from the bar line: C D E F come round (%d of %d wrong; BARS %s %s %s %s)",
+              off, bad, seen, b1, b2, b3, b4);
+        E->destroy(s);
+    }
+}
+
 static void test_free_and_pads(void) {
     void *s = E->create(NULL);
     seti(s, "hold", 0);   /* LATCH (LOOP: test_loop) */
@@ -858,6 +884,7 @@ int main(void) {
     test_learn();
     test_loop();
     test_loop_default();
+    test_loop_timing();
     test_start_stop();
     test_lane();
     test_roll_edit();
