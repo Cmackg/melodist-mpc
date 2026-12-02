@@ -26,14 +26,14 @@
 #include <string.h>
 
 #define SR 44100
-#define MEL_VERSION "1.2.1"
+#define MEL_VERSION "1.2.2"
 #define MAX_STEPS 128           /* 8 bars of 16ths */
 #define LATE_MS 400             /* our own notes coming back into this track, at most this late */
 #define ROLL_N 16               /* the phrase roll: one bar, a meter a 16th */
 #define ROLL_TOP 24             /* roll heights 1..24 (onset), 25..48 the same height held */
 
 enum { SRC_SCALE, SRC_SET, SRC_CUSTOM };   /* (before 1.1.3: 0 scale, 1 custom; load_state maps it) */
-enum { HOLD_LATCH, HOLD_HELD };
+enum { HOLD_LATCH, HOLD_HELD, HOLD_LOOP };   /* LOOP (1.2.2): latched, and the bars' chords come round again */
 enum { CT_FREE, CT_RISE, CT_FALL, CT_ARCH, CT_DIP, CT_WAVE, NUM_CONTOURS };
 
 enum {
@@ -62,7 +62,7 @@ static const struct { const char *key; int min, max, def; } PDEF[NUM_P] = {
     {"seed_a", 0, 999999, 1}, {"seed_b", 0, 999999, 2}, {"seed_c", 0, 999999, 3}, {"seed_d", 0, 999999, 4},
     {"var_a", 0, 999, 0}, {"var_b", 0, 999, 0}, {"var_c", 0, 999, 0}, {"var_d", 0, 999, 0},
     {"prev_a", -1, 999999, -1}, {"prev_b", -1, 999999, -1}, {"prev_c", -1, 999999, -1}, {"prev_d", -1, 999999, -1},
-    {"hold", 0, 1, HOLD_LATCH}, {"pad_base", 0, 112, 36}, {"channel", 1, 16, 2},
+    {"hold", 0, 2, HOLD_LOOP}, {"pad_base", 0, 112, 36}, {"channel", 1, 16, 2},
     {"chord_out", 0, 1, 0}, {"chord_ch", 1, 16, 3}, {"chord_oct", 0, 4, 1},
     {"sound", 0, 1, 1}, {"synth_level", 0, 100, 70}, {"mute", 0, 1, 0},
     {"prog", 0, 1, 0}, {"prog_len", 1, 8, 4},
@@ -138,7 +138,10 @@ typedef struct {
     int view;                       /* the phrase bar the roll holds (a BARS tap or a touch), -1 follows playback */
     unsigned roll_touched;          /* roll columns the host moved with a touch: reported back (put back) */
     int lane[8];                    /* the chord heard in each phrase bar last time round: -2 not yet, -1 rest, a slot */
-    int lane_done[8], lane_done_ok; /* lane as the last whole time round left it (KEEP takes that one) */
+    int lane_done[8], lane_done_ok; /* lane as the last whole time round left it (KEEP and LOOP take that one) */
+    long pad_k;                     /* LOOP: the 16th a chord pad was last pressed for (that bar plays it, not the loop) */
+    int resuming;                   /* START (not a chord pad) is starting the free clock: the loop goes on */
+    int pad_fresh;                  /* a chord pad came in since the last block (it counts for the sequencer's Start) */
 } inst_t;
 
 enum { TAP_GENERATE, TAP_VARY, TAP_BACK, TAP_STOP, TAP_PANIC, TAP_PHRASE0, TAP_CHORD0 = TAP_PHRASE0 + 4, TAP_CLEAR = 28, TAP_KEEP = 29, TAP_LEARN = 30 };
@@ -506,9 +509,20 @@ static void play_step(inst_t *s, long k) {
     int n = s->ph.n, i = (int)(((k - s->k_base) % n + n) % n);
     s->step = i;
     if (i == 0 && s->lane[0] != -2) { memcpy(s->lane_done, s->lane, sizeof s->lane); s->lane_done_ok = 1; }   /* a time round ended */
+    /* LOOP: a bar starting with no pad pressed for it plays the chord it had last time round (a REST stays a rest) */
+    if (i % 16 == 0 && i / 16 < 8 && s->p[P_HOLD] == HOLD_LOOP && !s->p[P_PROG] && s->running && s->lane_done_ok &&
+        s->pad_k < k - 2) {
+        int want = s->lane_done[i / 16];
+        if (want != -2 && want != s->slot) {
+            s->slot = want;
+            if (want >= 0) chord_start(s); else chord_stop(s);
+            mel_follow(s);
+        }
+    }
     if (i % 16 < 4 && i / 16 < 8) {   /* BARS: the chord this bar plays against (a pad pressed late in its first beat too) */
         int was = s->lane[i / 16];
         s->lane[i / 16] = s->slot >= 0 && s->running ? s->slot : -1;
+        if (s->p[P_HOLD] == HOLD_LOOP && s->running && s->slot < 0 && s->lane_done_ok) s->lane[i / 16] = -1;
         if (was != s->lane[i / 16]) bump(s);
     }
     if (!s->running) { set_head(s, -1); return; }   /* stopped (pad 16) while the sequencer plays: bars count as rests */
@@ -559,6 +573,7 @@ static void free_start(inst_t *s) {
     s->free_pos = -0.002;
     s->k_base = 0;
     anchor(s, s->free_pos);
+    s->pad_k = s->resuming ? -1000000 : s->k_next;   /* (a new clock: a pad's time from the old one means nothing) */
 }
 
 static void stop_all(inst_t *s) {
@@ -576,8 +591,14 @@ __attribute__((format(printf, 2, 0))) static void hist_add(inst_t *s, const char
 
 static void release_chord(inst_t *s);
 
+static void song_pos_(inst_t *s, double ppq, double bpm, int playing, int frames);
 static void song_pos(void *inst, double ppq, double bpm, int playing, int frames) {
     inst_t *s = inst;
+    song_pos_(s, ppq, bpm, playing, frames);
+    s->pad_fresh = 0;
+}
+
+static void song_pos_(inst_t *s, double ppq, double bpm, int playing, int frames) {
     s->song = 1;
     if (bpm > 0) s->bpm = (float)bpm;
     double blk = frames * (s->bpm > 0 ? s->bpm : 120.0) / 60.0 / SR;
@@ -590,6 +611,7 @@ static void song_pos(void *inst, double ppq, double bpm, int playing, int frames
             s->prog_stopped = 0;
             s->k_base = 0;
             anchor(s, ppq - 0.002);
+            s->pad_k = s->pad_fresh ? s->k_next : -1000000;   /* a pad with the Start (a recorded one) counts for its bar */
             if (!s->p[P_PROG] && s->slot < 0 && s->last_slot >= 0) { s->slot = s->last_slot; chord_start(s); }   /* PLAY: go on */
         } else if (fabs(ppq - s->sent_to) > 1.0) {  /* a loop or a locate */
             mel_stop(s);
@@ -635,10 +657,21 @@ static void pick_chord(inst_t *s, int slot) {
     int changed = slot != s->slot;
     s->slot = slot;
     s->last_slot = slot;
+    if (!s->resuming) { s->pad_k = s->k_next; s->pad_fresh = 1; }   /* LOOP: the coming bar plays this chord, keeps it */
+    if (s->running && s->ph.n > 0 && !s->resuming) {
+        int n = s->ph.n, i = (int)(((s->k_next - s->k_base) % n + n) % n);
+        if (i / 16 < 8 && s->lane[i / 16] != slot) { s->lane[i / 16] = slot; bump(s); }
+    }
     if (changed || !s->chord_n) chord_start(s);
     if (changed) mel_follow(s);
     if (s->playing) s->running = 1;
-    else if (!s->free_clock) free_start(s);
+    else if (!s->free_clock) {
+        if (!s->resuming) {   /* sequencer stopped, a chord pad starts the clock: a new take, the old loop goes */
+            for (int b = 0; b < 8; b++) s->lane[b] = -2;
+            s->lane_done_ok = 0;
+        }
+        free_start(s);
+    }
 }
 
 static void release_chord(inst_t *s) {
@@ -673,7 +706,7 @@ static void action(inst_t *s, int act) {
         break;
     case TAP_STOP:   /* STOP / START: stops it, or starts it again with the last chord (the progression from bar 1) */
         if (s->running) release_chord(s);
-        else pick_chord(s, s->last_slot >= 0 ? s->last_slot : 0);
+        else { s->resuming = 1; pick_chord(s, s->last_slot >= 0 ? s->last_slot : 0); s->resuming = 0; }
         break;
     case TAP_CLEAR:   /* start over: stopped, no chord, BARS empty, PROGRESSION off and all REST, no roll edits */
         release_chord(s);
@@ -816,6 +849,7 @@ static void *create(const char *dir) {
     s->idle_ppq = -1;
     s->view = -1;
     s->last_slot = -1;
+    s->pad_k = -1000000;
     for (int b = 0; b < 8; b++) s->lane[b] = -2;
     s->bpm = 120;
     s->rng = 0x6d2b79f5u;

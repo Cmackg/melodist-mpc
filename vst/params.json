@@ -374,9 +374,10 @@
       "name": "Chord Hold",
       "options": [
         "Latch",
-        "Held"
+        "Held",
+        "Loop"
       ],
-      "default": 0,
+      "default": 2,
       "qlink_ticks": 6
     },
     {

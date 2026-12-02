@@ -56,7 +56,7 @@ P = [
     num("chord_ch", "Chord Ch", 1, 16, 3), *stepper("chord_ch", "Chord Ch"),
     enum("chord_oct", "Chord Octave", OCT, 1),
     # setup
-    enum("hold", "Chord Hold", ["Latch", "Held"]),
+    enum("hold", "Chord Hold", ["Latch", "Held", "Loop"], 2),
     num("pad_base", "Pad 1 Note", 0, 112, 36), *stepper("pad_base", "Pad 1 Note"), readout("pad_base_name", "Pad 1 Name"),
     num("channel", "MIDI Ch", 1, 16, 2), *stepper("channel", "MIDI Ch"),
     enum("sound", "Preview Synth", ["Off", "On"], 1),

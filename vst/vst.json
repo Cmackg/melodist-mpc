@@ -2,7 +2,7 @@
   "name": "Melodist",
   "vendor": "Cmackg",
   "uid": "CmMl",
-  "version": 1210,
+  "version": 1220,
   "so": "melodist.so",
   "params": "params.json",
   "layout": "layout.conf",

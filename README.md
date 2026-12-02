@@ -31,7 +31,9 @@ the same melody follows the new chord. Or set a progression of up to 8 bars and 
 - **Stopping, more:** the lit chord's pad (or tile) again. With the sequencer playing, MPC's
   STOP stops it too; with the sequencer stopped, MPC's STOP button sends a plugin nothing (seen on a Live III), so
   use one of those. (With PROGRESSION on and the sequencer stopped, any chord pad starts or stops it.)
-- **CHORD HOLD:** LATCH (the melody plays on after the pad is let go; STOP or the lit tile ends it) or HELD (only
+- **CHORD HOLD:** **LOOP** (the default): the chords you play are kept per bar and come round again (C, D, E, F a
+  bar each loops as C D E F); a pad in a bar replaces that bar's chord, pad 16 gives a bar of rest with the sequencer
+  playing; with the sequencer stopped a chord pad starts a new take and START goes on with the loop. LATCH (the melody plays on after the pad is let go; STOP or the lit tile ends it) or HELD (only
   while a chord pad is down).
 - **PROGRESSION** (PROG page): Melodist plays a chord progression by itself, one chord a bar for up to 8 bars (each
   bar one of the eight chord pads' chords, or REST), looping. With the sequencer playing it starts on the song's first

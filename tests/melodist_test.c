@@ -632,8 +632,58 @@ static void test_start_stop(void) {
     E->destroy(s);
 }
 
+/* LOOP (the default CHORD HOLD): C, D, E, F played a bar each over a 4-bar phrase, sequencer stopped, then nothing:
+ * the bars come round as C D E F (in 1.2.1 every bar went on as F); a pad in a bar replaces that bar's chord */
+static int lit(void *s) { for (int c = 1; c <= 8; c++) { char k[24]; snprintf(k, sizeof k, "chord_%d_on", c); if (geti(s, k) == 1) return c; } return 0; }
+static void test_loop(void) {
+    void *s = E->create(NULL);
+    seti(s, "length", 2);
+    static const int CDEF[4] = {1, 2, 3, 4};   /* tiles 1-4: Cmaj7 Dm7 Em7 Fmaj7 */
+    int want[4] = {1, 2, 3, 4}, bad = 0, bars_seen = 0;
+    long last_bar = -1;
+    pad(s, 0, 1); pad(s, 0, 0);
+    for (int b = 0; b < 14 * 690; b++) {   /* ~7 times round at 120 BPM */
+        long k = melodist_k(s), bar = k / 16;
+        if (bar != last_bar && k % 16 == 0) {   /* the next 16th starts a bar: a pad just before it, as a player would */
+            last_bar = bar;
+            if (bar >= 1 && bar < 4) { pad(s, CDEF[bar] - 1, 1); pad(s, CDEF[bar] - 1, 0); }
+            if (bar == 9) { pad(s, 4, 1); pad(s, 4, 0); want[1] = 5; }   /* third time round, bar 2: G7 instead of Dm7 */
+        }
+        idle(s, 1);
+        long kk = melodist_k(s) - 1;
+        if (kk % 16 >= 2 && kk % 16 <= 13 && kk / 16 >= 4) {   /* from the second time round, mid-bar */
+            bars_seen++;
+            int w = kk / 16 >= 10 || (kk / 16) % 4 != 1 ? want[(kk / 16) % 4] : (kk / 16 == 9 ? 5 : 2);
+            if (lit(s) != w) bad++;
+        }
+    }
+    char b1[24], b2[24], b3[24], b4[24];
+    E->get_param(s, "lane_1", b1, sizeof b1); E->get_param(s, "lane_2", b2, sizeof b2);
+    E->get_param(s, "lane_3", b3, sizeof b3); E->get_param(s, "lane_4", b4, sizeof b4);
+    CHECK(!bad && bars_seen > 1000, "LOOP: the bars come round with their own chords, G7 replacing Dm7 (%d of %d checks wrong)", bad, bars_seen);
+    CHECK(!strcmp(b1, "Cmaj7") && !strcmp(b2, "G7") && !strcmp(b3, "Em7") && !strcmp(b4, "Fmaj7"), "BARS: %s %s %s %s", b1, b2, b3, b4);
+    /* START/STOP keeps the loop: stopped, started again, bar 1 is C and bar 3 E */
+    pad(s, 15, 1); pad(s, 15, 0); idle(s, 5);
+    pad(s, 15, 1); pad(s, 15, 0); idle(s, 100);
+    int first = lit(s);
+    idle(s, 2 * 690);
+    CHECK(first == 1 && lit(s) == 3, "START again: the loop goes on from bar 1 (%d, then bar 3: %d)", first, lit(s));
+    /* a chord pad while stopped: a new take, the loop forgotten */
+    pad(s, 15, 1); pad(s, 15, 0); idle(s, 5);
+    pad(s, 5, 1); pad(s, 5, 0);
+    idle(s, 5 * 690);
+    CHECK(lit(s) == 6, "stopped, a chord pad: a new take (Am7 holds, the old loop is gone): %d", lit(s));
+    /* LATCH: the old way, the last chord holds */
+    seti(s, "hold", 0);
+    set(s, "stop", "1"); idle(s, 2);
+    pad(s, 0, 1); pad(s, 0, 0); idle(s, 690); pad(s, 3, 1); pad(s, 3, 0); idle(s, 4 * 690);
+    CHECK(lit(s) == 4, "LATCH: the last chord holds round the bars (%d)", lit(s));
+    E->destroy(s);
+}
+
 static void test_free_and_pads(void) {
     void *s = E->create(NULL);
+    seti(s, "hold", 0);   /* LATCH (LOOP: test_loop) */
     ev_n = 0;
     pad(s, 0, 1);
     idle(s, 1);
@@ -715,7 +765,8 @@ static void test_outputs(void) {
     set(s, "stop", "1"); idle(s, 5);
     CHECK(balanced(0, NULL), "STOP ends the chord and the melody");
     /* our own notes coming back into the track (MIDI input on Any) change nothing */
-    /* (CHORD OCTAVE -2 puts the chord on the pads' own notes, 36-51: the hard case) */
+    /* (CHORD OCTAVE -2 puts the chord on the pads' own notes, 36-51: the hard case; LATCH, so only pads change it) */
+    seti(s, "hold", 0);
     seti(s, "chord_oct", 0);
     ev_n = 0;
     pad(s, 0, 1); pad(s, 0, 0);
@@ -782,6 +833,7 @@ int main(void) {
     test_timing();
     test_progression();
     test_learn();
+    test_loop();
     test_start_stop();
     test_lane();
     test_roll_edit();
