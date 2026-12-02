@@ -13,7 +13,10 @@ the same melody follows the new chord. Or set a progression of up to 8 bars and 
   **14: VARY** it (a few notes change), **15: MUTE**, **16: STOP**. On screen: the same, plus **BACK**, which brings
   back the phrase before the last GENERATE.
 - **BARS** shows the phrase's bars (MELODY → LENGTH, 1-8) with the chord each one played against last time round,
-  the bar playing lit. Tap a bar to hold the roll on it, tap it again to follow playback.
+  the bar playing lit. Tap a bar to hold the roll on it, tap it again to follow playback. **KEEP** turns the bars of
+  the last whole time round into the PROGRESSION and switches it on, so the sequencer's PLAY plays those changes
+  back by themselves. **CLEAR** starts over: stopped, no chord, BARS empty, PROGRESSION off with every bar REST, and
+  no roll edits (the phrases A-D themselves stay).
 - **The roll** shows one bar: a column a 16th (beats 1-4 under it), a note's height its place in the range, held
   notes dimmed, the playhead under it. **Drag a column to edit its note**: up or down for its pitch, to the bottom for
   a rest, on an empty column for a new note (edited notes play exactly where you put them, not snapped to the chord).
@@ -22,7 +25,10 @@ the same melody follows the new chord. Or set a progression of up to 8 bars and 
   Perform scale, a custom note map), SETUP → **LEARN**, then tap pads 1 to 16 in order; the map is saved with the
   project. SETUP's IN line lists what came in last: each pad's note and the pad it counts as ("24>P1"),
   controllers ("CC123") and the transport (PLAY, STOP, LOC).
-- **Stopping:** pad 16, the screen's STOP, or the lit chord's pad (or tile) again. With the sequencer playing, MPC's
+- **START / STOP:** pad 16 or the screen's START/STOP button stops Melodist, and starts it again with the last chord
+  (the progression from bar 1). The sequencer's PLAY also goes on with the last chord, and its STOP stops Melodist.
+  The output line on PLAY says when the melody is MUTED (pad 15); SETUP's SENT line counts what went out on each port.
+- **Stopping, more:** the lit chord's pad (or tile) again. With the sequencer playing, MPC's
   STOP stops it too; with the sequencer stopped, MPC's STOP button sends a plugin nothing (seen on a Live III), so
   use one of those. (With PROGRESSION on and the sequencer stopped, any chord pad starts or stops it.)
 - **CHORD HOLD:** LATCH (the melody plays on after the pad is let go; STOP or the lit tile ends it) or HELD (only

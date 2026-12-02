@@ -82,6 +82,9 @@ P = [
     num("set", "Chord Set", 0, 255, 0), *stepper("set", "Chord Set"), readout("set_name", "Chord Set Name"),
     # (1.2.0) BARS: the chord each phrase bar played against (tap: the roll holds that bar); the roll's title
     *[tile("lane_%d" % i, "Bar %d" % i) for i in range(1, 9)], readout("roll_title", "Roll Title"),
+    # (1.2.1) KEEP: BARS -> PROGRESSION; START/STOP's caption; what was sent, per port
+    trigger("keep", "Keep Bars"), readout("run_name", "Run"), readout("sent", "Sent"),
+    trigger("clear", "Clear All"),
 ]
 for p in P:
     if p.get("display") == "int" and "unit" not in p and p["key"].startswith(("roll_", "head_")): p.pop("display")

@@ -1187,6 +1187,32 @@
       "name": "Roll Title",
       "display": "string",
       "type": "readout"
+    },
+    {
+      "key": "keep",
+      "name": "Keep Bars",
+      "min": 0,
+      "max": 1,
+      "momentary": true
+    },
+    {
+      "key": "run_name",
+      "name": "Run",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "sent",
+      "name": "Sent",
+      "display": "string",
+      "type": "readout"
+    },
+    {
+      "key": "clear",
+      "name": "Clear All",
+      "min": 0,
+      "max": 1,
+      "momentary": true
     }
   ]
 }

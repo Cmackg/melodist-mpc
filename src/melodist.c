@@ -26,7 +26,7 @@
 #include <string.h>
 
 #define SR 44100
-#define MEL_VERSION "1.2.0"
+#define MEL_VERSION "1.2.1"
 #define MAX_STEPS 128           /* 8 bars of 16ths */
 #define LATE_MS 400             /* our own notes coming back into this track, at most this late */
 #define ROLL_N 16               /* the phrase roll: one bar, a meter a 16th */
@@ -90,6 +90,9 @@ typedef struct {
     int dirty;                      /* a control changed: generate the phrase again before the next step */
     /* chords */
     int slot;                       /* the chord the melody follows, -1 none */
+    int last_slot;                  /* the last chord picked (pad 16 / PLAY start again with it), -1 none */
+    long sent_mel, sent_chord;      /* note-ons sent on MIDI Out and Chord Out, for SETUP */
+    unsigned char pend_report[NUM_P];   /* settings the engine changed itself, to report to the host (screen follows) */
     unsigned held_pads;             /* bit i: chord pad i held */
     unsigned char held_in[128];     /* input notes down (a melody note never takes their number: MPC merges them) */
     /* time */
@@ -124,7 +127,7 @@ typedef struct {
     int roll[ROLL_N], roll_bar, head;   /* what the roll shows (bar shown, playhead 0..15 or -1) */
     char now_text[64];
     int last_pitch;
-    unsigned changed;               /* settings the engine changed itself (pads 9-12, 15): bit 0 mute, 1 phrase */
+    unsigned changed;               /* (unused since 1.2.1: pend_report) */
     int learning;                   /* LEARN: the pad to tap next (0-15), -1 not learning */
     int last_in, last_pad;          /* the last note-on in, and the pad it is (-1 none), for SETUP's readout */
     char hist[6][12];               /* what came in last, for SETUP: "24>P1" a pad, "CC123" a controller, PLAY/STOP/LOC */
@@ -135,9 +138,10 @@ typedef struct {
     int view;                       /* the phrase bar the roll holds (a BARS tap or a touch), -1 follows playback */
     unsigned roll_touched;          /* roll columns the host moved with a touch: reported back (put back) */
     int lane[8];                    /* the chord heard in each phrase bar last time round: -2 not yet, -1 rest, a slot */
+    int lane_done[8], lane_done_ok; /* lane as the last whole time round left it (KEEP takes that one) */
 } inst_t;
 
-enum { TAP_GENERATE, TAP_VARY, TAP_BACK, TAP_STOP, TAP_PANIC, TAP_PHRASE0, TAP_CHORD0 = TAP_PHRASE0 + 4, TAP_LEARN = 30 };
+enum { TAP_GENERATE, TAP_VARY, TAP_BACK, TAP_STOP, TAP_PANIC, TAP_PHRASE0, TAP_CHORD0 = TAP_PHRASE0 + 4, TAP_CLEAR = 28, TAP_KEEP = 29, TAP_LEARN = 30 };
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 static int flats(const inst_t *s) { return key_uses_flats(s->p[P_KEY], s->p[P_SCALE]); }
@@ -373,6 +377,7 @@ static int echoed(inst_t *s, int ch, int n, int on) {
 }
 
 static void note_on(inst_t *s, int out, int n, int vel) {
+    if (out >= 16) s->sent_chord++; else s->sent_mel++;
     if (s->ref[out][n]) send(s, out, n, 0);
     if (s->ref[out][n] < 255) s->ref[out][n]++;
     send(s, out, n, vel);
@@ -500,14 +505,16 @@ static void play_step(inst_t *s, long k) {
     }
     int n = s->ph.n, i = (int)(((k - s->k_base) % n + n) % n);
     s->step = i;
+    if (i == 0 && s->lane[0] != -2) { memcpy(s->lane_done, s->lane, sizeof s->lane); s->lane_done_ok = 1; }   /* a time round ended */
     if (i % 16 < 4 && i / 16 < 8) {   /* BARS: the chord this bar plays against (a pad pressed late in its first beat too) */
         int was = s->lane[i / 16];
         s->lane[i / 16] = s->slot >= 0 && s->running ? s->slot : -1;
         if (was != s->lane[i / 16]) bump(s);
     }
+    if (!s->running) { set_head(s, -1); return; }   /* stopped (pad 16) while the sequencer plays: bars count as rests */
     update_roll(s, s->view >= 0 ? s->view : i / 16);
     set_head(s, i % 16);
-    if (!s->running || s->slot < 0 || !s->ph.len[i]) return;
+    if (s->slot < 0 || !s->ph.len[i]) return;
     mel_stop(s);
     if (s->p[P_MUTE]) return;
     chord_t c;
@@ -583,6 +590,7 @@ static void song_pos(void *inst, double ppq, double bpm, int playing, int frames
             s->prog_stopped = 0;
             s->k_base = 0;
             anchor(s, ppq - 0.002);
+            if (!s->p[P_PROG] && s->slot < 0 && s->last_slot >= 0) { s->slot = s->last_slot; chord_start(s); }   /* PLAY: go on */
         } else if (fabs(ppq - s->sent_to) > 1.0) {  /* a loop or a locate */
             mel_stop(s);
             anchor(s, ppq < s->sent_to ? ppq : ppq - 0.002);
@@ -626,6 +634,7 @@ static void pick_chord(inst_t *s, int slot) {
     }
     int changed = slot != s->slot;
     s->slot = slot;
+    s->last_slot = slot;
     if (changed || !s->chord_n) chord_start(s);
     if (changed) mel_follow(s);
     if (s->playing) s->running = 1;
@@ -662,9 +671,42 @@ static void action(inst_t *s, int act) {
         if (has_edits(s, a)) { memset(s->edit[a], 0, sizeof s->edit[a]); s->dirty = 1; break; }
         if (s->p[P_PREV + a] >= 0) { int t = s->p[P_SEED + a]; s->p[P_SEED + a] = s->p[P_PREV + a]; s->p[P_PREV + a] = t; s->p[P_VAR + a] = 0; s->dirty = 1; }
         break;
-    case TAP_STOP: release_chord(s); break;
+    case TAP_STOP:   /* STOP / START: stops it, or starts it again with the last chord (the progression from bar 1) */
+        if (s->running) release_chord(s);
+        else pick_chord(s, s->last_slot >= 0 ? s->last_slot : 0);
+        break;
+    case TAP_CLEAR:   /* start over: stopped, no chord, BARS empty, PROGRESSION off and all REST, no roll edits */
+        release_chord(s);
+        s->last_slot = -1;
+        for (int b = 0; b < 8; b++) { s->lane[b] = -2; s->p[P_PROG1 + b] = 0; s->pend_report[P_PROG1 + b] = 1; }
+        s->lane_done_ok = 0;
+        if (s->p[P_PROG]) { s->p[P_PROG] = 0; s->prog_stopped = 0; s->pend_report[P_PROG] = 1; }
+        memset(s->edit, 0, sizeof s->edit);
+        s->view = -1;
+        s->dirty = 1;
+        bump(s);
+        break;
+    case TAP_KEEP: {   /* BARS -> PROGRESSION: the chords the bars played become the progression, and it is on */
+        int bars = s->ph.n / 16, prev = 0;
+        if (bars > 8) bars = 8;
+        const int *lane = s->lane_done_ok ? s->lane_done : s->lane;   /* the last whole time round, if there was one */
+        for (int b = 0; b < bars; b++) {
+            int v = lane[b] == -2 ? prev : lane[b] + 1;   /* a bar not heard yet keeps the one before */
+            s->p[P_PROG1 + b] = v; prev = v;
+            s->pend_report[P_PROG1 + b] = 1;
+        }
+        s->p[P_PROG_LEN] = bars; s->pend_report[P_PROG_LEN] = 1;
+        if (!s->p[P_PROG]) {
+            int was_running = s->running;
+            mel_stop(s); chord_stop(s); s->slot = -1; s->prog_bar = -1; s->prog_stopped = !was_running;
+            s->p[P_PROG] = 1; s->pend_report[P_PROG] = 1;
+            if (!s->playing && was_running) { s->free_clock = 0; free_start(s); }   /* stopped, playing: on, from bar 1 */
+        }
+        bump(s);
+        break;
+    }
     default:
-        if (act >= TAP_PHRASE0 && act < TAP_PHRASE0 + 4) { s->p[P_PHRASE] = act - TAP_PHRASE0; s->dirty = 1; s->changed |= 2; }
+        if (act >= TAP_PHRASE0 && act < TAP_PHRASE0 + 4) { s->p[P_PHRASE] = act - TAP_PHRASE0; s->dirty = 1; s->pend_report[P_PHRASE] = 1; }
     }
     if (s->dirty) { regen(s); bump(s); }
 }
@@ -752,7 +794,7 @@ static void midi(void *inst, const uint8_t *msg, int len) {
     if (d < 12) action(s, TAP_PHRASE0 + d - 8);
     else if (d == 12) action(s, TAP_GENERATE);
     else if (d == 13) action(s, TAP_VARY);
-    else if (d == 14) { s->p[P_MUTE] ^= 1; if (s->p[P_MUTE]) mel_stop(s); s->changed |= 1; bump(s); }
+    else if (d == 14) { s->p[P_MUTE] ^= 1; if (s->p[P_MUTE]) mel_stop(s); s->pend_report[P_MUTE] = 1; bump(s); }
     else action(s, TAP_STOP);
 }
 
@@ -773,6 +815,7 @@ static void *create(const char *dir) {
     s->last_in = s->last_pad = -1;
     s->idle_ppq = -1;
     s->view = -1;
+    s->last_slot = -1;
     for (int b = 0; b < 8; b++) s->lane[b] = -2;
     s->bpm = 120;
     s->rng = 0x6d2b79f5u;
@@ -794,6 +837,8 @@ static void render(void *inst, int16_t *out, int frames) {
     unsigned taps = atomic_exchange(&s->taps, 0);
     if (taps & (1u << TAP_PANIC)) panic(s);
     if (taps & (1u << TAP_LEARN)) learn_tap(s);
+    if (taps & (1u << TAP_KEEP)) action(s, TAP_KEEP);
+    if (taps & (1u << TAP_CLEAR)) action(s, TAP_CLEAR);
     for (int a = 0; a < TAP_CHORD0; a++) if (a != TAP_PANIC && (taps & (1u << a))) action(s, a);
     for (int c = 0; c < NUM_SLOTS; c++)
         if (taps & (1u << (TAP_CHORD0 + c))) {
@@ -852,7 +897,7 @@ static void set_param(void *inst, const char *key, const char *val) {
         int was_len = s->p[P_LENGTH];
         s->p[i] = v;
         if (shapes_phrase(i)) { s->dirty = 1; regen(s); }
-        if (i == P_LENGTH && v != was_len) { for (int b = 0; b < 8; b++) s->lane[b] = -2; bump(s); }
+        if (i == P_LENGTH && v != was_len) { for (int b = 0; b < 8; b++) s->lane[b] = -2; s->lane_done_ok = 0; bump(s); }
         if (i == P_MUTE && v) mel_stop(s);
         if (i == P_SET || i == P_CHORD_OUT || i == P_CHORD_CH || i == P_CHORD_OCT || i == P_SOURCE || i == P_KEY || i == P_SCALE || i == P_EXT ||
             (i >= P_CROOT && i < P_CQUAL + NUM_SLOTS)) {
@@ -889,6 +934,8 @@ static void set_param(void *inst, const char *key, const char *val) {
     if (!strcmp(key, "vary")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_VARY); return; }
     if (!strcmp(key, "back")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_BACK); return; }
     if (!strcmp(key, "stop")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_STOP); return; }
+    if (!strcmp(key, "keep")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_KEEP); return; }
+    if (!strcmp(key, "clear")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_CLEAR); return; }
     if (!strcmp(key, "learn")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_LEARN); return; }
     if (!strcmp(key, "panic")) { if (atof(val) > 0.5) atomic_fetch_or(&s->taps, 1u << TAP_PANIC); return; }
     if (!strcmp(key, "edit_root")) { s->p[P_CROOT + s->p[P_EDIT]] = clampi((int)lround(atof(val)), 0, 11); if (s->chord_n) chord_start(s); bump(s); return; }
@@ -991,6 +1038,14 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
         slot_chord(s, s->lane[k], &c); chord_name(&c, flats(s), nm, sizeof nm);
         return snprintf(buf, len, "%s", nm) + 1;
     }
+    if (!strcmp(key, "run_name")) return snprintf(buf, len, "%s", s->running ? "STOP" : "START") + 1;
+    if (!strcmp(key, "sent")) {   /* what Melodist has sent, per port and channel (SETUP) */
+        if (s->p[P_CHORD_OUT])
+            return snprintf(buf, len, "SENT: MELODY %ld ON MIDI OUT CH %d%s   CHORDS %ld ON CHORD OUT CH %d", s->sent_mel,
+                            s->p[P_CHANNEL], s->p[P_MUTE] ? " (MUTED)" : "", s->sent_chord, s->p[P_CHORD_CH]) + 1;
+        return snprintf(buf, len, "SENT: MELODY %ld ON MIDI OUT CH %d%s   (CHORD OUT OFF)", s->sent_mel, s->p[P_CHANNEL],
+                        s->p[P_MUTE] ? " (MUTED)" : "") + 1;
+    }
     if (!strcmp(key, "roll_title")) {
         int bars = s->ph.n / 16, shown = s->view >= 0 ? s->view : s->roll_bar;
         if (s->view >= 0) return snprintf(buf, len, "BAR %d OF %d HELD: TAP IT ABOVE TO FOLLOW", shown + 1, bars) + 1;
@@ -1018,12 +1073,13 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
         int ch = clampi(s->p[P_CHANNEL], 1, 16);
         if (!s->port_ok) return snprintf(buf, len, "%s", s->p[P_SOUND] ? "PREVIEW SYNTH ONLY (NO MIDI PORT)" : "SILENT: NO MIDI PORT") + 1;
         const char *co = s->p[P_CHORD_OUT] ? " + CHORD OUT" : "";
+        if (s->p[P_MUTE]) return snprintf(buf, len, "MELODY MUTED (PAD 15)%s", co) + 1;
         return snprintf(buf, len, "%sMIDI OUT CH %d%s", s->p[P_SOUND] ? "SYNTH + " : "", ch, co) + 1;
     }
     if (!strcmp(key, "version")) return snprintf(buf, len, "VERSION %s", MEL_VERSION) + 1;
     if (!strcmp(key, "contour_name")) return snprintf(buf, len, "%s", CONTOURS[s->p[P_CONTOUR]]) + 1;
     if (!strcmp(key, "learn")) return snprintf(buf, len, "%d", s->learning >= 0) + 1;
-    if (!strcmp(key, "generate") || !strcmp(key, "vary") || !strcmp(key, "back") || !strcmp(key, "stop") || !strcmp(key, "panic"))
+    if (!strcmp(key, "generate") || !strcmp(key, "vary") || !strcmp(key, "back") || !strcmp(key, "stop") || !strcmp(key, "panic") || !strcmp(key, "keep") || !strcmp(key, "clear"))
         return snprintf(buf, len, "0") + 1;
     if (!strcmp(key, "state")) {
         int n = 0;
@@ -1051,8 +1107,8 @@ const mpc_engine_t *mpc_engine(void) { return &ENGINE; }
 int mpc_engine_changed(void *inst, char *key, int len) {
     inst_t *s = inst;
     if (!s) return 0;
-    if (s->changed & 1) { s->changed &= ~1u; snprintf(key, (size_t)len, "mute"); return 1; }
-    if (s->changed & 2) { s->changed &= ~2u; snprintf(key, (size_t)len, "phrase"); return 1; }
+    for (int i = 0; i < NUM_P; i++)
+        if (s->pend_report[i]) { s->pend_report[i] = 0; snprintf(key, (size_t)len, "%s", PDEF[i].key); return 1; }
     for (int i = 0; i < ROLL_N; i++)
         if (s->roll_touched & (1u << i)) { s->roll_touched &= ~(1u << i); snprintf(key, (size_t)len, "roll_%d", i + 1); return 1; }
     return 0;

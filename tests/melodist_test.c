@@ -557,6 +557,81 @@ static void test_roll_edit(void) {
     E->destroy(s); E->destroy(s2);
 }
 
+/* START / STOP: pad 16 stops, and again starts with the last chord; the sequencer's PLAY goes on with the last
+ * chord; KEEP turns the bars just played into the progression, which PLAY then plays back */
+static void test_start_stop(void) {
+    void *s = E->create(NULL);
+    char b[96];
+    pad(s, 4, 1); pad(s, 4, 0); idle(s, 200);
+    E->get_param(s, "run_name", b, sizeof b); CHECK(!strcmp(b, "STOP"), "running: the button says '%s'", b);
+    pad(s, 15, 1); pad(s, 15, 0); idle(s, 2);
+    int n = ons(0); ev_n = 0; idle(s, 300);
+    E->get_param(s, "run_name", b, sizeof b);
+    CHECK(n > 0 && ons(0) == 0 && !strcmp(b, "START"), "pad 16: stopped, the button says '%s'", b);
+    pad(s, 15, 1); pad(s, 15, 0); idle(s, 300);
+    CHECK(ons(0) > 0 && geti(s, "chord_5_on") == 1, "pad 16 again: starts again with the last chord (G7)");
+    set(s, "stop", "1"); idle(s, 2);
+    CHECK(geti(s, "chord_5_on") == 0, "the screen's STOP/START: stopped");
+    /* the sequencer's PLAY after a stop: goes on with the last chord, and its STOP stops the screen too */
+    ev_n = 0;
+    double t = 0, blk_b = 128 * 120.0 / 60 / 44100;
+    for (; t < 4; t += blk_b) { E->song_pos(s, t, 120, 1, 128); E->render(s, blk, 128); }
+    CHECK(ons(0) > 0 && geti(s, "chord_5_on") == 1, "PLAY: plays on with G7 (%d notes)", ons(0));
+    E->song_pos(s, t, 120, 0, 128); E->render(s, blk, 128);
+    int heads = 0; for (int i = 1; i <= 16; i++) { char k[24]; snprintf(k, sizeof k, "head_%d", i); heads += geti(s, k); }
+    n = ons(0); idle(s, 300);
+    CHECK(heads == 0 && ons(0) == n, "the sequencer's STOP: silent, no playhead");
+    /* stopped by pad 16 while the sequencer plays: silent, the playhead hidden, the bars go on as rests */
+    t = 0;
+    for (int b2 = 0; t < 8; t += blk_b, b2++) {
+        if (b2 == 10) { pad(s, 15, 1); pad(s, 15, 0); }
+        E->song_pos(s, t, 120, 1, 128); E->render(s, blk, 128);
+    }
+    heads = 0; for (int i = 1; i <= 16; i++) { char k[24]; snprintf(k, sizeof k, "head_%d", i); heads += geti(s, k); }
+    E->get_param(s, "lane_2", b, sizeof b);
+    CHECK(heads == 0 && !strcmp(b, "REST"), "pad 16 with the sequencer playing: playhead hidden, bar 2 '%s'", b);
+    E->song_pos(s, t, 120, 0, 128); E->render(s, blk, 128);
+    /* KEEP: play pads 1, 6, 4, 5 over a 4-bar phrase, KEEP, then PLAY plays them back by themselves */
+    seti(s, "length", 2);
+    static const int PADS[4] = {0, 5, 3, 4};
+    t = 0;
+    for (int b2 = 0; t < 16; t += blk_b, b2++) {
+        if (b2 == 0 || (int)floor((t + blk_b) / 4) != (int)floor(t / 4)) { int bb = b2 == 0 ? 0 : (int)floor((t + blk_b) / 4); if (bb < 4) { pad(s, PADS[bb], 1); pad(s, PADS[bb], 0); } }
+        E->song_pos(s, t, 120, 1, 128); E->render(s, blk, 128);
+    }
+    E->song_pos(s, t, 120, 0, 128); E->render(s, blk, 128);
+    set(s, "keep", "1"); idle(s, 1);
+    CHECK(geti(s, "prog") == 1 && geti(s, "prog_len") == 4 && geti(s, "prog_1") == 1 && geti(s, "prog_2") == 6 &&
+          geti(s, "prog_3") == 4 && geti(s, "prog_4") == 5, "KEEP: progression on, 4 bars: %d %d %d %d", geti(s, "prog_1"),
+          geti(s, "prog_2"), geti(s, "prog_3"), geti(s, "prog_4"));
+    { char kk[32]; int got = 0; while (mpc_engine_changed(s, kk, sizeof kk)) got += !strncmp(kk, "prog", 4);
+      CHECK(got >= 6, "KEEP: the PROG page's controls follow (%d reported)", got); }
+    int bad = 0; t = 0;
+    for (; t < 16; t += blk_b) {
+        E->song_pos(s, t, 120, 1, 128); E->render(s, blk, 128);
+        double in_bar = fmod(t, 4.0);
+        if (in_bar > 0.2 && in_bar < 3.8) { char k[24]; snprintf(k, sizeof k, "chord_%d_on", PADS[(int)(t / 4)] + 1); if (geti(s, k) != 1) bad++; }
+    }
+    CHECK(!bad, "PLAY: the kept chords play back by themselves (%d blocks wrong)", bad);
+    /* CLEAR: start over */
+    E->song_pos(s, t, 120, 0, 128); E->render(s, blk, 128);
+    set(s, "roll_3", "40");
+    set(s, "clear", "1"); idle(s, 1);
+    static char st[8192]; E->get_param(s, "state", st, sizeof st);
+    E->get_param(s, "lane_1", b, sizeof b);
+    int any = 0; for (int i = 1; i <= 8; i++) { char k[24]; snprintf(k, sizeof k, "prog_%d", i); any |= geti(s, k); }
+    CHECK(geti(s, "prog") == 0 && !any && !strcmp(b, "1") && !strstr(st, ";ed_") && geti(s, "chord_5_on") == 0,
+          "CLEAR: progression off and all REST, BARS empty ('%s'), no edits, no chord", b);
+    ev_n = 0; set(s, "stop", "1"); idle(s, 100);
+    CHECK(geti(s, "chord_1_on") == 1, "after CLEAR, START begins with chord 1 (no last chord)");
+    set(s, "stop", "1"); idle(s, 1);
+    E->get_param(s, "sent", b, sizeof b);
+    CHECK(strstr(b, "SENT: MELODY") != NULL, "SETUP: '%s'", b);
+    seti(s, "mute", 1);
+    E->get_param(s, "output", b, sizeof b); CHECK(strstr(b, "MUTED") != NULL, "muted: PLAY says '%s'", b);
+    E->destroy(s);
+}
+
 static void test_free_and_pads(void) {
     void *s = E->create(NULL);
     ev_n = 0;
@@ -707,6 +782,7 @@ int main(void) {
     test_timing();
     test_progression();
     test_learn();
+    test_start_stop();
     test_lane();
     test_roll_edit();
     test_sets();
