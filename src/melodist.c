@@ -26,7 +26,7 @@
 #include <string.h>
 
 #define SR 44100
-#define MEL_VERSION "1.1.1"
+#define MEL_VERSION "1.1.2"
 #define MAX_STEPS 128           /* 8 bars of 16ths */
 #define LATE_MS 400             /* our own notes coming back into this track, at most this late */
 #define ROLL_N 16               /* the phrase roll: one bar, a meter a 16th */
@@ -125,6 +125,9 @@ typedef struct {
     unsigned changed;               /* settings the engine changed itself (pads 9-12, 15): bit 0 mute, 1 phrase */
     int learning;                   /* LEARN: the pad to tap next (0-15), -1 not learning */
     int last_in, last_pad;          /* the last note-on in, and the pad it is (-1 none), for SETUP's readout */
+    char hist[6][12];               /* what came in last, for SETUP: "24>P1" a pad, "CC123" a controller, PLAY/STOP/LOC */
+    int hist_n;
+    double idle_ppq;                /* the host's position while stopped: a move is STOP (or a locate) */
 } inst_t;
 
 enum { TAP_GENERATE, TAP_VARY, TAP_BACK, TAP_STOP, TAP_PANIC, TAP_PHRASE0, TAP_CHORD0 = TAP_PHRASE0 + 4, TAP_LEARN = 30 };
@@ -524,6 +527,14 @@ static void stop_all(inst_t *s) {
     set_head(s, -1);
 }
 
+__attribute__((format(printf, 2, 0))) static void hist_add(inst_t *s, const char *fmt, int a, int b) {
+    snprintf(s->hist[s->hist_n % 6], sizeof s->hist[0], fmt, a, b);
+    s->hist_n++;
+    bump(s);
+}
+
+static void release_chord(inst_t *s);
+
 static void song_pos(void *inst, double ppq, double bpm, int playing, int frames) {
     inst_t *s = inst;
     s->song = 1;
@@ -531,6 +542,7 @@ static void song_pos(void *inst, double ppq, double bpm, int playing, int frames
     double blk = frames * (s->bpm > 0 ? s->bpm : 120.0) / 60.0 / SR;
     if (playing && ppq >= 0) {
         if (!s->playing) {                          /* Start: the 16th at or after the playhead is the next */
+            hist_add(s, "PLAY", 0, 0);
             mel_stop(s);
             s->playing = 1;
             s->free_clock = 0;
@@ -547,6 +559,7 @@ static void song_pos(void *inst, double ppq, double bpm, int playing, int frames
         return;
     }
     if (s->playing) {                               /* Stop */
+        hist_add(s, "STOP", 0, 0);
         s->playing = 0;
         s->free_clock = 0;
         s->running = 0;
@@ -554,6 +567,13 @@ static void song_pos(void *inst, double ppq, double bpm, int playing, int frames
         if (s->p[P_PROG]) { s->slot = -1; chord_stop(s); s->prog_bar = -1; }
         set_head(s, -1);
     }
+    /* stopped, the free clock running: MPC's STOP button moves the playhead back (to the start, or where play began),
+     * and a locate moves it: either stops the melody, as pad 16 does */
+    if (ppq >= 0 && s->idle_ppq >= 0 && fabs(ppq - s->idle_ppq) > 0.01) {
+        hist_add(s, "LOC", 0, 0);
+        if (s->free_clock && s->running) release_chord(s);
+    }
+    s->idle_ppq = ppq;
     if (s->free_clock && s->running) {
         double end = s->free_pos + blk;
         span(s, s->sent_to, end);
@@ -653,14 +673,21 @@ static void midi(void *inst, const uint8_t *msg, int len) {
     inst_t *s = inst;
     if (len < 3) return;
     int st = msg[0] & 0xf0, ch = msg[0] & 15, note = msg[1] & 127, vel = msg[2] & 127;
+    if (st == 0xb0) hist_add(s, "CC%d", note, 0);
+    else if (st != 0x90 && st != 0x80) hist_add(s, "%02X", msg[0], 0);
     if (st == 0xb0 && (note == 123 || note == 120)) { panic(s); return; }
     if (st != 0x90 && st != 0x80) return;
     int on = st == 0x90 && vel > 0;
-    if (echoed(s, ch, note, on)) return;   /* our own notes, back through this track's MIDI input */
+    if (echoed(s, ch, note, on)) { if (on) hist_add(s, "~%d", note, 0); return; }   /* our own notes, back again */
     s->held_in[note] = (unsigned char)on;
     if (s->learning >= 0) { if (on) learn_note(s, note); return; }
     int d = pad_of(s, note);
-    if (on) { s->last_in = note; s->last_pad = d; bump(s); }
+    if (on) {
+        s->last_in = note; s->last_pad = d;
+        if (d >= 0) hist_add(s, "%d>P%d", note, d + 1);
+        else hist_add(s, "%d>-", note, 0);
+        if (ch) { char *h = s->hist[(s->hist_n - 1) % 6]; size_t l = strlen(h); snprintf(h + l, sizeof s->hist[0] - l, "/%d", ch + 1); }
+    }
     if (d < 0) return;
     if (d < NUM_SLOTS) {
         if (on) { s->held_pads |= 1u << d; pick_chord(s, d); }
@@ -696,6 +723,7 @@ static void *create(const char *dir) {
     s->prog_bar = -1;
     s->learning = -1;
     s->last_in = s->last_pad = -1;
+    s->idle_ppq = -1;
     s->bpm = 120;
     s->rng = 0x6d2b79f5u;
     s->lim = 1.0f;
@@ -861,7 +889,12 @@ static int get_param(void *inst, const char *key, char *buf, int len) {
     if (!strcmp(key, "pad_in")) {   /* LEARN's prompt, or what the last pad sent and which pad Melodist takes it for */
         static const char *const NM[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
         if (s->learning >= 0) return snprintf(buf, len, "LEARN: TAP PAD %d (LEARN AGAIN TO END)", s->learning + 1) + 1;
-        if (s->last_in < 0) return snprintf(buf, len, "TAP A PAD: ITS NOTE SHOWS HERE") + 1;
+        if (!s->hist_n) return snprintf(buf, len, "TAP A PAD: ITS NOTE SHOWS HERE") + 1;
+        if (s->hist_n) {   /* "IN: 24>P1  26>P2  CC123  STOP", newest last */
+            int n = snprintf(buf, len, "IN:");
+            for (int i = s->hist_n > 6 ? s->hist_n - 6 : 0; i < s->hist_n && n < len; i++) n += snprintf(buf + n, len - n, "  %s", s->hist[i % 6]);
+            return n + 1;
+        }
         char nm[24];
         snprintf(nm, sizeof nm, "%s%d", NM[s->last_in % 12], s->last_in / 12 - 2);
         if (s->last_pad < 0) return snprintf(buf, len, "IN: %d (%s) = NOT A PAD: USE LEARN", s->last_in, nm) + 1;

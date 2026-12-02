@@ -16,7 +16,10 @@ the same melody follows the new chord. Or set a progression of up to 8 bars and 
   the playhead under it.
 - **Any pad layout:** Melodist expects chromatic pads from 36 (C1, SETUP's PAD 1 NOTE). For anything else (a Pad
   Perform scale, a custom note map), SETUP → **LEARN**, then tap pads 1 to 16 in order; the map is saved with the
-  project. SETUP shows what the last pad sent and which pad it counts as.
+  project. SETUP's IN line lists what came in last: each pad's note and the pad it counts as ("24>P1"),
+  controllers ("CC123") and the transport (PLAY, STOP, LOC).
+- **Stopping:** pad 16, the screen's STOP, or with the sequencer stopped, MPC's STOP button (it moves the playhead)
+  or All Notes Off.
 - **CHORD HOLD:** LATCH (the melody plays on after the pad is let go; STOP or the lit tile ends it) or HELD (only
   while a chord pad is down).
 - **PROGRESSION** (PROG page): Melodist plays a chord progression by itself, one chord a bar for up to 8 bars (each

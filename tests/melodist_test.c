@@ -387,7 +387,7 @@ static void test_learn(void) {
     char b[96];
     note(s, perform[0], 1); note(s, perform[0], 0); idle(s, 2);
     E->get_param(s, "pad_in", b, sizeof b);
-    CHECK(geti(s, "chord_1_on") == 0 && strstr(b, "IN: 24") && strstr(b, "NOT A PAD"), "before LEARN: pad 1 (24) is no pad: '%s'", b);
+    CHECK(geti(s, "chord_1_on") == 0 && strstr(b, "24>-"), "before LEARN: pad 1 (24) is no pad: '%s'", b);
     E->get_param(s, "now", b, sizeof b);
     CHECK(strstr(b, "LEARN") != NULL, "PLAY's line says so: '%s'", b);
     note(s, perform[7], 1); note(s, perform[7], 0); idle(s, 2);
@@ -411,7 +411,7 @@ static void test_learn(void) {
     note(s, perform[9], 1); note(s, perform[9], 0); idle(s, 1);
     CHECK(geti(s, "phrase") == 1, "pad 10 picks phrase B");
     E->get_param(s, "pad_in", b, sizeof b);
-    CHECK(strstr(b, "= PAD 10") != NULL, "'%s'", b);
+    CHECK(strstr(b, " 40>P10") != NULL, "SETUP's IN line: '%s'", b);
     /* saved with the project */
     static char st[4096];
     E->get_param(s, "state", st, sizeof st);
@@ -430,6 +430,29 @@ static void test_learn(void) {
     note(s2, 37, 1); idle(s2, 2);
     CHECK(geti(s2, "chord_2_on") == 1, "PAD 1 NOTE changed: chromatic from 36 again");
     E->destroy(s); E->destroy(s2);
+}
+
+/* MPC's STOP button, the sequencer stopped and the free clock playing: a move of the host's playhead (STOP takes it
+ * back) or All Notes Off (CC 123) stops the melody, as pad 16 does */
+static void test_stop_button(void) {
+    void *s = E->create(NULL);
+    for (int how = 0; how < 3; how++) {
+        ev_n = 0;
+        for (int b = 0; b < 5; b++) { E->song_pos(s, 8.0, 120, 0, 128); E->render(s, blk, 128); }   /* stopped at bar 3 */
+        pad(s, 0, 1); pad(s, 0, 0);
+        for (int b = 0; b < 300; b++) { E->song_pos(s, 8.0, 120, 0, 128); E->render(s, blk, 128); }
+        int playing = ons(0);
+        if (how == 0) { E->song_pos(s, 0.0, 120, 0, 128); E->render(s, blk, 128); }        /* STOP: back to the start */
+        else if (how == 1) { uint8_t m[3] = {0xb0, 123, 0}; E->midi(s, m, 3); E->song_pos(s, 8.0, 120, 0, 128); E->render(s, blk, 128); }
+        else { pad(s, 15, 1); pad(s, 15, 0); E->song_pos(s, 8.0, 120, 0, 128); E->render(s, blk, 128); }
+        int n = ons(0);
+        for (int b = 0; b < 300; b++) { E->song_pos(s, how == 0 ? 0.0 : 8.0, 120, 0, 128); E->render(s, blk, 128); }
+        static const char *const HOW[3] = {"the playhead moved (STOP)", "All Notes Off", "pad 16"};
+        CHECK(playing > 2 && ons(0) == n && balanced(0, NULL), "free clock: %s stops it, all notes off (%d -> %d)", HOW[how], playing, ons(0));
+    }
+    char b[96]; E->get_param(s, "pad_in", b, sizeof b);
+    CHECK(strstr(b, "CC123") && strstr(b, ">P16"), "SETUP's IN line shows them: '%s'", b);
+    E->destroy(s);
 }
 
 static void test_free_and_pads(void) {
@@ -574,6 +597,7 @@ int main(void) {
     test_timing();
     test_progression();
     test_learn();
+    test_stop_button();
     test_free_and_pads();
     test_outputs();
     test_screen_and_state();
